@@ -38,7 +38,16 @@ endif()
 
 # The Windows build gives every runtime library its own folder as a public include path, and the game links them
 # all, so every unit sees every folder. Same here.
-include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/shim")
+# The Linux platform layer (kit/source/runtime/src/platform/linux): <windows.h> and the other Windows headers the
+# sources include, and msvc_compat.h, MSVC's language extensions, ahead of every unit as in the game's Linux build.
+include_directories(BEFORE "${MA2_KIT_SOURCE}/runtime/src/platform/linux/include")
+add_compile_options("SHELL:-include ${MA2_KIT_SOURCE}/runtime/src/platform/linux/msvc_compat.h")
+# Direct3D 11 is DXVK's native build: its headers, and its Win32 types in the units that use it (MA2_HOST_DXVK_TYPES).
+set(MA2_DXVK_INCLUDE "" CACHE PATH "DXVK's include/native folder (directx, windows, wsi)")
+if(NOT MA2_DXVK_INCLUDE)
+    message(FATAL_ERROR "Set MA2_DXVK_INCLUDE to DXVK's include/native (git clone https://github.com/doitsujin/dxvk)")
+endif()
+include_directories(AFTER "${MA2_DXVK_INCLUDE}/windows" "${MA2_DXVK_INCLUDE}/directx" "${MA2_DXVK_INCLUDE}")
 include_directories(
     "${RT}/include" "${RT}/src" "${RT}/src/platform" "${RT}/src/kernel" "${RT}/src/d3d" "${RT}/src/audio"
     "${RT}/src/apu" "${RT}/src/apu/libsamplerate" "${RT}/src/nv2a" "${RT}/src/usb" "${RT}/src/input"
@@ -50,6 +59,7 @@ include_directories(
 # renderer (plans: DXVK-native). pc_cpu_topo.c is compiled inside main.c.
 set(RUNTIME_SOURCES
     src/platform/pc_frontend.c src/platform/win32_compat.c
+    src/platform/linux/win32_host.c src/platform/linux/win32_host_sys.c
     src/kernel/kernel_path.c src/kernel/kernel_pool.c src/kernel/kernel_rtl.c src/kernel/kernel_memory.c
     src/kernel/kernel_file.c src/kernel/kernel_thread.c src/kernel/kernel_sync.c src/kernel/kernel_hal.c
     src/kernel/kernel_xbox.c src/kernel/kernel_ob.c src/kernel/kernel_io.c src/kernel/kernel_crypto.c

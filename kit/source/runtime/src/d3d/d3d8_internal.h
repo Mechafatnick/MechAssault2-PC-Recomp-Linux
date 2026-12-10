@@ -15,7 +15,7 @@
  * (d3d8_device.c on Windows, d3d8_gl.c on POSIX). */
 IDirect3DDevice8 *d3d8_GetDevice(void);
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)   /* MA2_LINUX: the D3D11 backend on DXVK */
 /* === Everything below is the D3D11 backend. The POSIX d3d8_compat
  * library (d3d8_gl.c) implements its own internal state and does not
  * need any of these declarations. === */

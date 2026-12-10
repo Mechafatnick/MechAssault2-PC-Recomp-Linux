@@ -78,6 +78,11 @@ static inline void xbox_path_normalize(char *p)
 #define xbox_wcscat  wcscat
 #define xbox_wcscpy  wcscpy
 
+#elif defined(MA2_DXVK_VOCAB)
+
+/* ---- Linux, with DXVK's Win32 types (MechAssault 2's port) -------------- */
+#include "linux/xbox_winnt_dxvk.h"
+
 #else /* !_WIN32 */
 
 /* ---- Linux / POSIX host: define the NT type vocabulary ------------------ */

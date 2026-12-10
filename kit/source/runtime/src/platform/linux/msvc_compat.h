@@ -1,0 +1,381 @@
+/* msvc_compat.h -- MSVC's language extensions and CRT names, for GCC and Clang on Linux.
+ *
+ * Force-included ahead of every runtime and game unit on Linux (-include, cmake/linux.cmake), so the sources stay
+ * as they are on Windows: __declspec(thread), _InterlockedExchange, __rdtsc, sprintf_s and the rest mean here what
+ * they mean to MSVC. The Win32 API itself is the platform layer's (win32_compat.h, through <windows.h> in
+ * platform/linux/include); this file is only the compiler and its C library.
+ *
+ * Never included on Windows. */
+#ifndef MA2_MSVC_COMPAT_H
+#define MA2_MSVC_COMPAT_H
+#if !defined(_WIN32)
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+/* One Win32 vocabulary, DXVK's (platform/linux/xbox_winnt_dxvk.h). */
+#define MA2_DXVK_VOCAB 1
+/* This port: Linux, with the Windows renderer (Direct3D 11) on DXVK. Where a source keeps its Windows path on
+ * Linux too, the test is `defined(_WIN32) || defined(MA2_LINUX)`. */
+#define MA2_LINUX 1
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+#include <string.h>
+#include <strings.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <ctype.h>
+#include <errno.h>
+#include <time.h>
+#include <x86intrin.h>
+#include <cpuid.h>
+
+/* ---- __declspec ---------------------------------------------------------------------------------------------- */
+#define __declspec(x)               MA2_DECLSPEC_##x
+#define MA2_DECLSPEC_thread         __thread
+#define MA2_DECLSPEC_selectany      __attribute__((weak))
+#define MA2_DECLSPEC_noinline       __attribute__((noinline))
+#define MA2_DECLSPEC_noreturn       __attribute__((noreturn))
+#define MA2_DECLSPEC_dllexport      __attribute__((visibility("default")))
+#define MA2_DECLSPEC_dllimport
+#define MA2_DECLSPEC_novtable
+#define MA2_DECLSPEC_restrict
+#define MA2_DECLSPEC_noalias
+#define MA2_DECLSPEC_naked          __attribute__((naked))
+#define MA2_DECLSPEC_align(n)       __attribute__((aligned(n)))
+#define MA2_DECLSPEC_deprecated(...) __attribute__((deprecated))
+/* __declspec(allocate(".CRT$XCU")): a pointer to a function the CRT runs before main. Each site also needs
+ * MA2_CRT_INIT (below) on Linux; the allocate itself becomes "keep this". */
+#define MA2_DECLSPEC_allocate(s)    __attribute__((used))
+/* A function MSVC's CRT would run from .CRT$XCU: a constructor here. */
+#define MA2_CRT_INIT(fn)            static void __attribute__((constructor)) fn##_ma2_ctor(void) { fn(); }
+
+#ifndef __forceinline
+#define __forceinline               __inline__ __attribute__((always_inline))
+#endif
+#ifndef __inline
+#define __inline                    __inline__
+#endif
+#define __noop(...)                 ((void)0)
+#define __assume(e)                 do { if (!(e)) __builtin_unreachable(); } while (0)
+#define _ReturnAddress()            __builtin_return_address(0)
+#define _AddressOfReturnAddress()   ((void *)((char *)__builtin_frame_address(0) + sizeof(void *)))
+#define _ReadWriteBarrier()         __asm__ __volatile__("" ::: "memory")
+#define _WriteBarrier()             __asm__ __volatile__("" ::: "memory")
+#define _ReadBarrier()              __asm__ __volatile__("" ::: "memory")
+#define MemoryBarrier()             __sync_synchronize()
+#define __faststorefence()          __sync_synchronize()
+#ifndef UNREFERENCED_PARAMETER
+#define UNREFERENCED_PARAMETER(p)   ((void)(p))
+#endif
+#define _countof(a)                 (sizeof(a) / sizeof((a)[0]))
+#ifndef __int64
+#define __int64                     long long
+#endif
+#define __int32                     int
+#define __int16                     short
+#define __int8                      char
+#define __ptr64
+#define __unaligned
+
+/* ---- Intrinsics -------------------------------------------------------------------------------------------- */
+/* <cpuid.h> has __cpuid as a five-argument macro; MSVC's takes an array. GCC 11+ and Clang 17+ also give
+ * __cpuidex in MSVC's form. */
+#undef __cpuid
+static __inline__ void __cpuid(int info[4], int leaf)
+{
+    __cpuid_count(leaf, 0, info[0], info[1], info[2], info[3]);
+}
+static __inline__ unsigned char _BitScanForward(unsigned long *index, unsigned long mask)
+{
+    if (!mask) return 0;
+    *index = (unsigned long)__builtin_ctzl(mask);
+    return 1;
+}
+static __inline__ unsigned char _BitScanReverse(unsigned long *index, unsigned long mask)
+{
+    if (!mask) return 0;
+    *index = (unsigned long)(63 - __builtin_clzl(mask));
+    return 1;
+}
+static __inline__ unsigned char _BitScanForward64(unsigned long *index, unsigned long long mask)
+{
+    if (!mask) return 0;
+    *index = (unsigned long)__builtin_ctzll(mask);
+    return 1;
+}
+static __inline__ unsigned char _BitScanReverse64(unsigned long *index, unsigned long long mask)
+{
+    if (!mask) return 0;
+    *index = (unsigned long)(63 - __builtin_clzll(mask));
+    return 1;
+}
+static __inline__ unsigned long long _umul128(unsigned long long a, unsigned long long b, unsigned long long *high)
+{
+    unsigned __int128 r = (unsigned __int128)a * b;
+    *high = (unsigned long long)(r >> 64);
+    return (unsigned long long)r;
+}
+#define _byteswap_ushort(x)         __builtin_bswap16(x)
+#define _byteswap_ulong(x)          __builtin_bswap32(x)
+#define _byteswap_uint64(x)         __builtin_bswap64(x)
+#ifndef _rotl
+#define _rotl(x, n)                 __rold((unsigned)(x), (n))
+#define _rotr(x, n)                 __rord((unsigned)(x), (n))
+#endif
+#define __popcnt(x)                 ((unsigned)__builtin_popcount(x))
+#define __popcnt64(x)               ((unsigned long long)__builtin_popcountll(x))
+
+/* The _Interlocked* intrinsics. The Interlocked* functions without the underscore are the platform layer's. */
+#define _InterlockedExchange(p, v)             __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedExchangeAdd(p, v)          __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedIncrement(p)               __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
+#define _InterlockedDecrement(p)               __atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST)
+#define _InterlockedOr(p, v)                   __atomic_fetch_or((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedAnd(p, v)                  __atomic_fetch_and((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedCompareExchange(p, x, c)   __sync_val_compare_and_swap((p), (c), (x))
+#define _InterlockedCompareExchange64(p, x, c) __sync_val_compare_and_swap((p), (c), (x))
+
+/* ---- CRT: the _s functions and MSVC's names for POSIX ones ------------------------------------------------- */
+#ifndef _TRUNCATE
+#define _TRUNCATE ((size_t)-1)
+#endif
+typedef int errno_t;
+
+static __inline__ errno_t strncpy_s(char *dst, size_t size, const char *src, size_t count)
+{
+    size_t n;
+    if (!dst || !size) return EINVAL;
+    n = src ? strnlen(src, count == _TRUNCATE ? size - 1 : count) : 0;
+    if (n >= size) n = size - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+    return 0;
+}
+static __inline__ errno_t strcpy_s(char *dst, size_t size, const char *src)
+{
+    return strncpy_s(dst, size, src, _TRUNCATE);
+}
+static __inline__ errno_t strcat_s(char *dst, size_t size, const char *src)
+{
+    size_t have = dst ? strnlen(dst, size) : size;
+    if (have >= size) return EINVAL;
+    return strncpy_s(dst + have, size - have, src, _TRUNCATE);
+}
+static __inline__ errno_t strncat_s(char *dst, size_t size, const char *src, size_t count)
+{
+    size_t have = dst ? strnlen(dst, size) : size;
+    if (have >= size) return EINVAL;
+    return strncpy_s(dst + have, size - have, src, count);
+}
+static __inline__ int vsprintf_s(char *dst, size_t size, const char *fmt, va_list ap)
+{
+    int n = vsnprintf(dst, size, fmt, ap);
+    return (n < 0 || (size_t)n >= size) ? -1 : n;
+}
+static __inline__ int _vsnprintf_s(char *dst, size_t size, size_t count, const char *fmt, va_list ap)
+{
+    size_t lim = (count == _TRUNCATE || count >= size) ? size : count + 1;
+    int n = vsnprintf(dst, lim, fmt, ap);
+    return (n < 0 || (size_t)n >= lim) ? -1 : n;
+}
+static __inline__ int sprintf_s(char *dst, size_t size, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = vsprintf_s(dst, size, fmt, ap);
+    va_end(ap);
+    return n;
+}
+static __inline__ int _snprintf_s(char *dst, size_t size, size_t count, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = _vsnprintf_s(dst, size, count, fmt, ap);
+    va_end(ap);
+    return n;
+}
+#define _snprintf                   snprintf
+#define _vsnprintf                  vsnprintf
+#define _vscprintf(f, a)            vsnprintf(NULL, 0, (f), (a))
+#define _strdup                     strdup
+#define _strlwr(s)                  ma2_strlwr(s)
+#define _strupr(s)                  ma2_strupr(s)
+#define _itoa(v, b, r)              ma2_itoa((v), (b), (r))
+#define _atoi64                     atoll
+#define _strtoi64                   strtoll
+#define _strtoui64                  strtoull
+#define stricmp                     strcasecmp
+#define strnicmp                    strncasecmp
+#define _wcsicmp                    wcscasecmp
+#define _wcsnicmp                   wcsncasecmp
+#define _wcsdup                     wcsdup
+#define _wtoi(s)                    ((int)wcstol((s), NULL, 10))
+#define _fileno                     fileno
+#define _isatty                     isatty
+#define _getpid                     getpid
+#define _fseeki64                   fseeko
+#define _ftelli64                   ftello
+#define _unlink                     unlink
+#define _access                     access
+#define _strtime_s(b, n)            ma2_strtime((b), (n))
+#define _TRUNCATE_UNUSED            0
+static __inline__ char *ma2_strlwr(char *s) { for (char *p = s; p && *p; p++) *p = (char)tolower((unsigned char)*p); return s; }
+static __inline__ char *ma2_strupr(char *s) { for (char *p = s; p && *p; p++) *p = (char)toupper((unsigned char)*p); return s; }
+static __inline__ char *ma2_itoa(int v, char *buf, int radix)
+{
+    if (radix == 16) sprintf(buf, "%x", (unsigned)v); else sprintf(buf, "%d", v);
+    return buf;
+}
+static __inline__ errno_t ma2_strtime(char *buf, size_t n)
+{
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    strftime(buf, n, "%H:%M:%S", &tm);
+    return 0;
+}
+static __inline__ errno_t localtime_s(struct tm *out, const time_t *t) { return localtime_r(t, out) ? 0 : EINVAL; }
+static __inline__ errno_t gmtime_s(struct tm *out, const time_t *t) { return gmtime_r(t, out) ? 0 : EINVAL; }
+static __inline__ errno_t _localtime64_s(struct tm *out, const long long *t) { time_t tt = (time_t)*t; return localtime_s(out, &tt); }
+#define _time64(p)                  ((long long)time((time_t *)(p)))
+#define __time64_t                  long long
+static __inline__ errno_t fopen_s(FILE **f, const char *name, const char *mode)
+{
+    *f = fopen(name, mode);
+    return *f ? 0 : errno;
+}
+static __inline__ errno_t _dupenv_s(char **out, size_t *len, const char *name)
+{
+    const char *v = getenv(name);
+    *out = v ? strdup(v) : NULL;
+    if (len) *len = v ? strlen(v) + 1 : 0;
+    return 0;
+}
+static __inline__ errno_t getenv_s(size_t *len, char *buf, size_t size, const char *name)
+{
+    const char *v = getenv(name);
+    if (len) *len = v ? strlen(v) + 1 : 0;
+    if (buf && size) strncpy_s(buf, size, v ? v : "", _TRUNCATE);
+    return 0;
+}
+static __inline__ errno_t _putenv_s(const char *name, const char *value)
+{
+    return (value && *value) ? setenv(name, value, 1) : unsetenv(name);
+}
+static __inline__ errno_t memcpy_s(void *dst, size_t size, const void *src, size_t n)
+{
+    if (n > size) return ERANGE;
+    memcpy(dst, src, n);
+    return 0;
+}
+static __inline__ errno_t memmove_s(void *dst, size_t size, const void *src, size_t n)
+{
+    if (n > size) return ERANGE;
+    memmove(dst, src, n);
+    return 0;
+}
+static __inline__ char *strtok_s(char *s, const char *delim, char **ctx) { return strtok_r(s, delim, ctx); }
+#define sscanf_s                    sscanf
+#define _sscanf_l(s, f, l, ...)     sscanf((s), (f), __VA_ARGS__)
+#define _countof_unused             0
+
+/* Wide CRT (wchar_t is 32-bit here: L"" and the C library agree; guest UTF-16 is WCHAR, uint16_t). */
+static __inline__ errno_t wcsncpy_s(wchar_t *dst, size_t size, const wchar_t *src, size_t count)
+{
+    size_t n;
+    if (!dst || !size) return EINVAL;
+    n = src ? wcsnlen(src, count == _TRUNCATE ? size - 1 : count) : 0;
+    if (n >= size) n = size - 1;
+    wmemcpy(dst, src, n);
+    dst[n] = 0;
+    return 0;
+}
+static __inline__ errno_t wcscpy_s(wchar_t *dst, size_t size, const wchar_t *src) { return wcsncpy_s(dst, size, src, _TRUNCATE); }
+static __inline__ errno_t wcscat_s(wchar_t *dst, size_t size, const wchar_t *src)
+{
+    size_t have = dst ? wcsnlen(dst, size) : size;
+    if (have >= size) return EINVAL;
+    return wcsncpy_s(dst + have, size - have, src, _TRUNCATE);
+}
+static __inline__ int vswprintf_s(wchar_t *dst, size_t size, const wchar_t *fmt, va_list ap)
+{
+    return vswprintf(dst, size, fmt, ap);
+}
+static __inline__ int swprintf_s(wchar_t *dst, size_t size, const wchar_t *fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = vswprintf(dst, size, fmt, ap);
+    va_end(ap);
+    return n;
+}
+static __inline__ int _snwprintf_s(wchar_t *dst, size_t size, size_t count, const wchar_t *fmt, ...)
+{
+    va_list ap;
+    int n;
+    size_t lim = (count == _TRUNCATE || count >= size) ? size : count + 1;
+    va_start(ap, fmt);
+    n = vswprintf(dst, lim, fmt, ap);
+    va_end(ap);
+    if (n < 0 && lim) dst[lim - 1] = 0;
+    return n;
+}
+#define _snwprintf                  swprintf
+#define _vsnwprintf                 vswprintf
+#define _wtof(s)                    wcstod((s), NULL)
+#define _wcslwr(s)                  ma2_wcslwr(s)
+static __inline__ wchar_t *ma2_wcslwr(wchar_t *s) { for (wchar_t *p = s; p && *p; p++) *p = (wchar_t)towlower(*p); return s; }
+static __inline__ wchar_t *wcstok_s(wchar_t *s, const wchar_t *d, wchar_t **ctx) { return wcstok(s, d, ctx); }
+
+/* ---- SAL annotations (<sal.h>): nothing to the compiler ----------------------------------------------------- */
+#define _In_
+#define _In_z_
+#define _In_opt_
+#define _In_opt_z_
+#define _Inout_
+#define _Inout_opt_
+#define _Inout_z_
+#define _Out_
+#define _Out_opt_
+#define _Outptr_
+#define _Outptr_opt_
+#define _Outptr_result_maybenull_
+#define _Ret_maybenull_
+#define _Ret_notnull_
+#define _Check_return_
+#define _Success_(x)
+#define _Printf_format_string_
+#define _Use_decl_annotations_
+#define _Analysis_assume_(x)
+#define _In_reads_(n)
+#define _In_reads_opt_(n)
+#define _In_reads_bytes_(n)
+#define _In_reads_bytes_opt_(n)
+#define _Out_writes_(n)
+#define _Out_writes_opt_(n)
+#define _Out_writes_z_(n)
+#define _Out_writes_bytes_(n)
+#define _Out_writes_bytes_opt_(n)
+#define _Out_writes_to_(n, c)
+#define _Inout_updates_(n)
+#define _Inout_updates_bytes_(n)
+#define _Field_size_(n)
+#define _Field_size_bytes_(n)
+#define _Field_size_opt_(n)
+#define _Pre_
+#define _Post_
+#define _When_(c, a)
+
+/* ---- Structured exception handling ------------------------------------------------------------------------- */
+/* __try / __except / __finally have no GCC form. The few sites that use them are ported one by one (each says
+ * what it guards); a stray one is a compile error rather than an unguarded fault. */
+
+#endif /* !_WIN32 */
+#endif /* MA2_MSVC_COMPAT_H */

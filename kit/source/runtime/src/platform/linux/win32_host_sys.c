@@ -1,0 +1,883 @@
+/* win32_host_sys.c -- the process, the system and the shell for the PC layer on Linux (win32_host.h).
+ *
+ * Modules are dlopen; the program's own file name is /proc/self/exe; processors and affinity are the scheduler's;
+ * power is /sys/class/power_supply; the known folders are the XDG directories. What Linux has no counterpart for
+ * (CPU sets, MMCSS, timer resolution) reports itself unavailable, and the Windows callers already take their
+ * fallback for that. */
+#define _GNU_SOURCE 1
+#include <windows.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <sched.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <link.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <wctype.h>
+
+extern DWORD w32_error_from_errno(int e);
+extern char **environ;
+
+/* ---- The program --------------------------------------------------------------------------------------------- */
+static char s_exe[PATH_MAX];
+
+static const char *exe_path(void)
+{
+    if (!s_exe[0]) {
+        ssize_t n = readlink("/proc/self/exe", s_exe, sizeof s_exe - 1);
+        s_exe[n > 0 ? n : 0] = 0;
+    }
+    return s_exe;
+}
+
+/* A module handle is what dlopen returned; NULL (the program) and the program's own handle are the executable. */
+DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD count)
+{
+    const char *p = exe_path();
+    Dl_info info;
+    size_t n;
+    if (m && m != GetModuleHandleA(NULL)) {
+        struct link_map *lm = (struct link_map *)m;
+        p = (lm && lm->l_name && lm->l_name[0]) ? lm->l_name : p;
+        (void)info;
+    }
+    n = strlen(p);
+    if (!out || !count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    if (n >= count) { memcpy(out, p, count - 1); out[count - 1] = 0; SetLastError(ERROR_INSUFFICIENT_BUFFER); return count; }
+    memcpy(out, p, n + 1);
+    SetLastError(ERROR_SUCCESS);
+    return (DWORD)n;
+}
+
+DWORD GetModuleFileNameW(HMODULE m, LPWSTR out, DWORD count)
+{
+    char utf8[PATH_MAX];
+    wchar_t wide[PATH_MAX];
+    size_t n;
+    GetModuleFileNameA(m, utf8, sizeof utf8);
+    n = w32_path_to_wide(utf8, wide, PATH_MAX);
+    if (!out || !count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    if (n >= count) { wmemcpy(out, wide, count - 1); out[count - 1] = 0; SetLastError(ERROR_INSUFFICIENT_BUFFER); return count; }
+    wmemcpy(out, wide, n + 1);
+    SetLastError(ERROR_SUCCESS);
+    return (DWORD)n;
+}
+
+HMODULE GetModuleHandleA(LPCSTR name)
+{
+    static void *self;
+    if (!name) { if (!self) self = dlopen(NULL, RTLD_NOW); return (HMODULE)self; }
+    return (HMODULE)dlopen(name, RTLD_NOW | RTLD_NOLOAD);
+}
+
+HMODULE GetModuleHandleW(LPCWSTR name)
+{
+    char utf8[PATH_MAX];
+    if (!name) return GetModuleHandleA(NULL);
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL);
+    return GetModuleHandleA(utf8);
+}
+
+BOOL GetModuleHandleExA(DWORD flags, LPCSTR name, HMODULE *out)
+{
+    if (!out) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) {
+        Dl_info info;
+        if (!dladdr((const void *)name, &info)) { *out = NULL; SetLastError(ERROR_MOD_NOT_FOUND); return FALSE; }
+        *out = (HMODULE)dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD);
+        if (*out && (flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)) dlclose(*out);
+        return *out != NULL;
+    }
+    *out = GetModuleHandleA(name);
+    return *out != NULL;
+}
+
+BOOL GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *out)
+{
+    char utf8[PATH_MAX];
+    if (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) return GetModuleHandleExA(flags, (LPCSTR)name, out);
+    if (name) WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL);
+    return GetModuleHandleExA(flags, name ? utf8 : NULL, out);
+}
+
+/* Windows DLLs have no Linux counterpart under their own names (powrprof.dll, dbghelp.dll, ...): the load fails and
+ * the callers do without, as they do on a Windows that lacks the DLL. A Linux library name loads. */
+HMODULE LoadLibraryA(LPCSTR name)
+{
+    void *h;
+    size_t n = name ? strlen(name) : 0;
+    if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if (n > 4 && !strcasecmp(name + n - 4, ".dll")) { SetLastError(ERROR_MOD_NOT_FOUND); return NULL; }
+    h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+    if (!h) SetLastError(ERROR_MOD_NOT_FOUND);
+    return (HMODULE)h;
+}
+
+HMODULE LoadLibraryW(LPCWSTR name)
+{
+    char utf8[PATH_MAX];
+    if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL);
+    return LoadLibraryA(utf8);
+}
+
+HMODULE LoadLibraryExA(LPCSTR name, HANDLE file, DWORD flags) { (void)file; (void)flags; return LoadLibraryA(name); }
+HMODULE LoadLibraryExW(LPCWSTR name, HANDLE file, DWORD flags) { (void)file; (void)flags; return LoadLibraryW(name); }
+
+FARPROC GetProcAddress(HMODULE m, LPCSTR name)
+{
+    void *p;
+    if (!m || !name || (uintptr_t)name < 0x10000) { SetLastError(ERROR_PROC_NOT_FOUND); return NULL; }
+    p = dlsym(m, name);
+    if (!p) SetLastError(ERROR_PROC_NOT_FOUND);
+    return (FARPROC)p;
+}
+
+BOOL FreeLibrary(HMODULE m) { return m && dlclose(m) == 0; }
+
+/* ---- The command line ---------------------------------------------------------------------------------------- */
+static char *s_cmdline;
+static wchar_t *s_cmdline_w;
+
+static void read_cmdline(void)
+{
+    char buf[32768];
+    size_t n = 0, i;
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    ssize_t r;
+    if (fd >= 0) { while ((r = read(fd, buf + n, sizeof buf - 1 - n)) > 0) n += (size_t)r; close(fd); }
+    /* NUL-separated arguments -> one line, each argument with spaces quoted. */
+    s_cmdline = (char *)malloc(n * 3 + 4);
+    {
+        char *o = s_cmdline;
+        size_t start = 0;
+        for (i = 0; i <= n; i++) {
+            if (i == n || buf[i] == 0) {
+                if (i > start || i < n) {
+                    int quote = memchr(buf + start, ' ', i - start) != NULL;
+                    if (o != s_cmdline) *o++ = ' ';
+                    if (quote) *o++ = '"';
+                    memcpy(o, buf + start, i - start); o += i - start;
+                    if (quote) *o++ = '"';
+                }
+                start = i + 1;
+                if (i + 1 >= n) break;
+            }
+        }
+        *o = 0;
+    }
+    s_cmdline_w = (wchar_t *)malloc((strlen(s_cmdline) + 1) * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, s_cmdline, -1, s_cmdline_w, (int)strlen(s_cmdline) + 1);
+}
+
+LPSTR GetCommandLineA(void) { if (!s_cmdline) read_cmdline(); return s_cmdline; }
+LPWSTR GetCommandLineW(void) { if (!s_cmdline_w) read_cmdline(); return s_cmdline_w; }
+
+/* The Windows rules, simplified: spaces separate, double quotes group, a backslash before a quote escapes it. */
+LPWSTR *CommandLineToArgvW(LPCWSTR cmd, int *argc)
+{
+    size_t len = cmd ? wcslen(cmd) : 0, count = 0, i;
+    wchar_t **argv, *store, *o;
+    int quoted = 0, in_arg = 0;
+    argv = (wchar_t **)malloc((len / 2 + 2) * sizeof(wchar_t *) + (len + 1) * sizeof(wchar_t) * 2);
+    store = (wchar_t *)(argv + len / 2 + 2);
+    o = store;
+    for (i = 0; i <= len; i++) {
+        wchar_t c = i < len ? cmd[i] : 0;
+        if (!c || (!quoted && (c == L' ' || c == L'\t'))) {
+            if (in_arg) { *o++ = 0; in_arg = 0; }
+            if (!c) break;
+            continue;
+        }
+        if (!in_arg) { argv[count++] = o; in_arg = 1; }
+        if (c == L'\\' && i + 1 < len && cmd[i + 1] == L'"') { *o++ = L'"'; i++; continue; }
+        if (c == L'"') { quoted = !quoted; continue; }
+        *o++ = c;
+    }
+    argv[count] = NULL;
+    if (argc) *argc = (int)count;
+    return argv;
+}
+
+HLOCAL LocalFree(HLOCAL p) { free(p); return NULL; }
+HGLOBAL GlobalAlloc(UINT flags, SIZE_T bytes) { return (flags & GMEM_ZEROINIT) ? calloc(1, bytes ? bytes : 1) : malloc(bytes ? bytes : 1); }
+HGLOBAL GlobalFree(HGLOBAL p) { free(p); return NULL; }
+LPVOID GlobalLock(HGLOBAL p) { return p; }
+BOOL GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
+
+/* ---- The environment ----------------------------------------------------------------------------------------- */
+DWORD GetEnvironmentVariableA(LPCSTR name, LPSTR out, DWORD size)
+{
+    const char *v = name ? getenv(name) : NULL;
+    size_t n;
+    if (!v) { SetLastError(ERROR_ENVVAR_NOT_FOUND); return 0; }
+    n = strlen(v);
+    if (!out || size <= n) return (DWORD)(n + 1);
+    memcpy(out, v, n + 1);
+    return (DWORD)n;
+}
+
+DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR out, DWORD size)
+{
+    char n8[1024], v8[32768];
+    wchar_t w[32768];
+    size_t n;
+    if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, n8, sizeof n8, NULL, NULL);
+    if (!GetEnvironmentVariableA(n8, v8, sizeof v8)) return 0;
+    n = w32_path_to_wide(v8, w, 32768);
+    if (!out || size <= n) return (DWORD)(n + 1);
+    wmemcpy(out, w, n + 1);
+    return (DWORD)n;
+}
+
+BOOL SetEnvironmentVariableA(LPCSTR name, LPCSTR value)
+{
+    if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    return (value ? setenv(name, value, 1) : unsetenv(name)) == 0;
+}
+
+BOOL SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value)
+{
+    char n8[1024], v8[32768];
+    if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, n8, sizeof n8, NULL, NULL);
+    if (value) WideCharToMultiByte(CP_UTF8, 0, value, -1, v8, sizeof v8, NULL, NULL);
+    return SetEnvironmentVariableA(n8, value ? v8 : NULL);
+}
+
+/* ---- Text ---------------------------------------------------------------------------------------------------- */
+UINT GetACP(void) { return CP_UTF8; }
+UINT GetOEMCP(void) { return CP_UTF8; }
+BOOL IsDBCSLeadByteEx(UINT cp, BYTE c) { (void)cp; (void)c; return FALSE; }
+
+BOOL GetStringTypeW(DWORD type, LPCWSTR s, int n, LPWORD out)
+{
+    int i;
+    if (type != CT_CTYPE1 || !s || !out) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (n < 0) n = (int)wcslen(s) + 1;
+    for (i = 0; i < n; i++) {
+        wint_t c = (wint_t)s[i];
+        WORD t = 0;
+        if (iswupper(c)) t |= C1_UPPER;
+        if (iswlower(c)) t |= C1_LOWER;
+        if (iswdigit(c)) t |= C1_DIGIT;
+        if (iswspace(c)) t |= C1_SPACE;
+        if (iswpunct(c)) t |= C1_PUNCT;
+        if (iswcntrl(c)) t |= C1_CNTRL;
+        if (c == L' ' || c == L'\t') t |= C1_BLANK;
+        if (iswxdigit(c)) t |= C1_XDIGIT;
+        if (iswalpha(c)) t |= C1_ALPHA;
+        out[i] = t;
+    }
+    return TRUE;
+}
+
+LPWSTR CharUpperW(LPWSTR s)
+{
+    if ((uintptr_t)s < 0x10000) return (LPWSTR)(uintptr_t)towupper((wint_t)(uintptr_t)s);
+    for (wchar_t *p = s; *p; p++) *p = (wchar_t)towupper((wint_t)*p);
+    return s;
+}
+
+LPWSTR CharLowerW(LPWSTR s)
+{
+    if ((uintptr_t)s < 0x10000) return (LPWSTR)(uintptr_t)towlower((wint_t)(uintptr_t)s);
+    for (wchar_t *p = s; *p; p++) *p = (wchar_t)towlower((wint_t)*p);
+    return s;
+}
+
+BOOL IsTextUnicode(const VOID *buf, int size, LPINT result)
+{
+    const unsigned char *b = (const unsigned char *)buf;
+    BOOL u = size >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (size >= 4 && b[1] == 0 && b[3] == 0));
+    if (result) *result = u;
+    return u;
+}
+
+/* ---- Processes and threads ----------------------------------------------------------------------------------- */
+DWORD GetProcessId(HANDLE p)
+{
+    if (!p || p == GetCurrentProcess()) return (DWORD)getpid();
+    return (DWORD)(uintptr_t)p;
+}
+
+DWORD GetThreadId(HANDLE t) { (void)t; return GetCurrentThreadId(); }
+
+static FILETIME ft_from_timeval(struct timeval tv)
+{
+    uint64_t v = (uint64_t)tv.tv_sec * 10000000ULL + (uint64_t)tv.tv_usec * 10ULL;
+    FILETIME ft = { (DWORD)v, (DWORD)(v >> 32) };
+    return ft;
+}
+
+BOOL GetProcessTimes(HANDLE p, LPFILETIME created, LPFILETIME exited, LPFILETIME kernel, LPFILETIME user)
+{
+    struct rusage ru;
+    (void)p;
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return FALSE;
+    if (created) GetSystemTimeAsFileTime(created);
+    if (exited) memset(exited, 0, sizeof *exited);
+    if (kernel) *kernel = ft_from_timeval(ru.ru_stime);
+    if (user) *user = ft_from_timeval(ru.ru_utime);
+    return TRUE;
+}
+
+BOOL GetThreadTimes(HANDLE t, LPFILETIME created, LPFILETIME exited, LPFILETIME kernel, LPFILETIME user)
+{
+    struct rusage ru;
+    (void)t;   /* the calling thread's; other threads' times are not kept */
+    if (getrusage(RUSAGE_THREAD, &ru) != 0) return FALSE;
+    if (created) memset(created, 0, sizeof *created);
+    if (exited) memset(exited, 0, sizeof *exited);
+    if (kernel) *kernel = ft_from_timeval(ru.ru_stime);
+    if (user) *user = ft_from_timeval(ru.ru_utime);
+    return TRUE;
+}
+
+BOOL QueryThreadCycleTime(HANDLE t, PULONG64 cycles)
+{
+    struct timespec ts;
+    (void)t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    *cycles = (ULONG64)ts.tv_sec * 1000000000ULL + (ULONG64)ts.tv_nsec;   /* nanoseconds stand for cycles */
+    return TRUE;
+}
+
+BOOL QueryIdleProcessorCycleTime(PULONG size, PULONG64 cycles)
+{
+    (void)size; (void)cycles;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL SetThreadPriorityBoost(HANDLE t, BOOL disable) { (void)t; (void)disable; return TRUE; }
+BOOL SetPriorityClass(HANDLE p, DWORD cls) { (void)p; (void)cls; return TRUE; }
+DWORD GetPriorityClass(HANDLE p) { (void)p; return NORMAL_PRIORITY_CLASS; }
+
+HANDLE OpenThread(DWORD access, BOOL inherit, DWORD id)
+{
+    (void)access; (void)inherit; (void)id;
+    SetLastError(ERROR_NOT_SUPPORTED);   /* another thread's context and suspension: diagnostics only */
+    return NULL;
+}
+
+HANDLE OpenProcess(DWORD access, BOOL inherit, DWORD id)
+{
+    (void)access; (void)inherit;
+    if (kill((pid_t)id, 0) != 0) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    return (HANDLE)(uintptr_t)id;     /* a pid; GetExitCodeProcess and WaitForSingleObject below take it */
+}
+
+BOOL GetExitCodeProcess(HANDLE p, LPDWORD code)
+{
+    int status = 0;
+    pid_t pid = (pid_t)(uintptr_t)p, r;
+    if (!code) return FALSE;
+    r = waitpid(pid, &status, WNOHANG);
+    if (r == 0 || (r < 0 && errno == ECHILD && kill(pid, 0) == 0)) { *code = STILL_ACTIVE; return TRUE; }
+    *code = (r > 0 && WIFEXITED(status)) ? (DWORD)WEXITSTATUS(status) : 1u;
+    return TRUE;
+}
+
+
+BOOL QueryFullProcessImageNameW(HANDLE p, DWORD flags, LPWSTR out, PDWORD size)
+{
+    char link[64], target[PATH_MAX];
+    wchar_t wide[PATH_MAX];
+    ssize_t n;
+    size_t w;
+    (void)flags;
+    snprintf(link, sizeof link, "/proc/%d/exe", (int)GetProcessId(p));
+    n = readlink(link, target, sizeof target - 1);
+    if (n <= 0) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+    target[n] = 0;
+    w = w32_path_to_wide(target, wide, PATH_MAX);
+    if (!size || *size <= w) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    wmemcpy(out, wide, w + 1);
+    *size = (DWORD)w;
+    return TRUE;
+}
+
+VOID FatalExit(int code) { _exit(code); }
+
+/* Another program: posix_spawn of the command line's first argument. The handle is the pid. */
+BOOL CreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit,
+                    DWORD flags, LPVOID env, LPCWSTR dir, LPSTARTUPINFOW si, LPPROCESS_INFORMATION pi)
+{
+    int argc = 0, i;
+    wchar_t **wargv = CommandLineToArgvW(cmd ? cmd : app, &argc);
+    char **argv = (char **)calloc((size_t)argc + 1, sizeof(char *)), exe[PATH_MAX];
+    posix_spawn_file_actions_t fa;
+    pid_t pid;
+    int rc;
+    (void)pa; (void)ta; (void)inherit; (void)flags; (void)env; (void)si;
+    for (i = 0; i < argc; i++) {
+        char buf[PATH_MAX];
+        WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, buf, sizeof buf, NULL, NULL);
+        argv[i] = strdup(buf);
+    }
+    if (app) w32_path_resolve_w(app, exe, sizeof exe);
+    else if (argc) w32_path_resolve(argv[0], exe, sizeof exe);
+    else { free(argv); LocalFree(wargv); SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    posix_spawn_file_actions_init(&fa);
+    if (dir) {
+        char d[PATH_MAX];
+        if (w32_path_resolve_w(dir, d, sizeof d)) posix_spawn_file_actions_addchdir_np(&fa, d);
+    }
+    rc = posix_spawn(&pid, exe, &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    for (i = 0; i < argc; i++) free(argv[i]);
+    free(argv);
+    LocalFree(wargv);
+    if (rc != 0) { SetLastError(w32_error_from_errno(rc)); return FALSE; }
+    if (pi) {
+        pi->hProcess = (HANDLE)(uintptr_t)pid;
+        pi->hThread = NULL;
+        pi->dwProcessId = (DWORD)pid;
+        pi->dwThreadId = 0;
+    }
+    return TRUE;
+}
+
+/* Named pipes: the crash report hand-off. Not on Linux yet; the callers report the pipe unavailable. */
+HANDLE CreateNamedPipeW(LPCWSTR name, DWORD open, DWORD mode, DWORD instances, DWORD out_size, DWORD in_size,
+                        DWORD timeout, LPSECURITY_ATTRIBUTES sa)
+{
+    (void)name; (void)open; (void)mode; (void)instances; (void)out_size; (void)in_size; (void)timeout; (void)sa;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return INVALID_HANDLE_VALUE;
+}
+BOOL ConnectNamedPipe(HANDLE h, LPOVERLAPPED o) { (void)h; (void)o; SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+BOOL DisconnectNamedPipe(HANDLE h) { (void)h; return FALSE; }
+
+BOOL PeekNamedPipe(HANDLE h, LPVOID buf, DWORD size, LPDWORD read_, LPDWORD avail, LPDWORD left)
+{
+    int fd = w32_handle_fd(h), n = 0;
+    (void)buf; (void)size;
+    if (fd < 0) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (ioctl(fd, FIONREAD, &n) != 0) return FALSE;
+    if (read_) *read_ = 0;
+    if (avail) *avail = (DWORD)n;
+    if (left) *left = 0;
+    return TRUE;
+}
+
+BOOL CreatePipe(PHANDLE rd, PHANDLE wr, LPSECURITY_ATTRIBUTES sa, DWORD size)
+{
+    int fds[2];
+    (void)sa; (void)size;
+    if (pipe2(fds, O_CLOEXEC) != 0) { SetLastError(w32_error_from_errno(errno)); return FALSE; }
+    *rd = w32_open_handle(fds[0], NULL);
+    *wr = w32_open_handle(fds[1], NULL);
+    return TRUE;
+}
+
+/* ---- Standard handles and the console ------------------------------------------------------------------------ */
+static HANDLE s_std[3];
+static pthread_once_t s_std_once = PTHREAD_ONCE_INIT;
+static void std_init(void)
+{
+    s_std[0] = w32_open_handle(dup(0), NULL);
+    s_std[1] = w32_open_handle(dup(1), NULL);
+    s_std[2] = w32_open_handle(dup(2), NULL);
+}
+
+HANDLE GetStdHandle(DWORD which)
+{
+    pthread_once(&s_std_once, std_init);
+    if (which == STD_INPUT_HANDLE) return s_std[0];
+    if (which == STD_OUTPUT_HANDLE) return s_std[1];
+    if (which == STD_ERROR_HANDLE) return s_std[2];
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return INVALID_HANDLE_VALUE;
+}
+
+BOOL SetStdHandle(DWORD which, HANDLE h)
+{
+    int fd = w32_handle_fd(h), target = which == STD_INPUT_HANDLE ? 0 : which == STD_OUTPUT_HANDLE ? 1 : 2;
+    pthread_once(&s_std_once, std_init);
+    if (fd < 0) return FALSE;
+    return dup2(fd, target) >= 0;
+}
+
+/* The terminal the game was started from is its console already. */
+BOOL AllocConsole(void) { return TRUE; }
+BOOL AttachConsole(DWORD pid) { (void)pid; return isatty(2); }
+BOOL FreeConsole(void) { return TRUE; }
+HWND GetConsoleWindow(void) { return NULL; }
+
+/* ---- Processors ---------------------------------------------------------------------------------------------- */
+static int cpu_count_set(cpu_set_t *set)
+{
+    return CPU_COUNT(set);
+}
+
+DWORD GetActiveProcessorCount(WORD group)
+{
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    (void)group;
+    return n > 0 ? (DWORD)n : 1;
+}
+
+WORD GetActiveProcessorGroupCount(void) { return 1; }
+
+DWORD GetCurrentProcessorNumber(void) { int c = sched_getcpu(); return c >= 0 ? (DWORD)c : 0; }
+
+VOID GetCurrentProcessorNumberEx(PPROCESSOR_NUMBER n)
+{
+    int c = sched_getcpu();
+    n->Group = (WORD)(c >= 0 ? c / 64 : 0);
+    n->Number = (BYTE)(c >= 0 ? c % 64 : 0);
+    n->Reserved = 0;
+}
+
+/* Masks cover the first 64 processors, as a Windows group does. */
+static DWORD_PTR mask_of(const cpu_set_t *set)
+{
+    DWORD_PTR m = 0;
+    for (int i = 0; i < 64 && i < CPU_SETSIZE; i++) if (CPU_ISSET(i, set)) m |= (DWORD_PTR)1 << i;
+    return m;
+}
+
+static void set_of(DWORD_PTR m, cpu_set_t *set)
+{
+    CPU_ZERO(set);
+    for (int i = 0; i < 64; i++) if (m & ((DWORD_PTR)1 << i)) CPU_SET(i, set);
+}
+
+BOOL GetProcessAffinityMask(HANDLE p, PDWORD_PTR process, PDWORD_PTR system)
+{
+    cpu_set_t set;
+    DWORD n = GetActiveProcessorCount(0);
+    (void)p;
+    if (sched_getaffinity(0, sizeof set, &set) != 0) return FALSE;
+    if (process) *process = mask_of(&set);
+    if (system) *system = n >= 64 ? ~(DWORD_PTR)0 : (((DWORD_PTR)1 << n) - 1);
+    (void)cpu_count_set;
+    return TRUE;
+}
+
+BOOL SetProcessAffinityMask(HANDLE p, DWORD_PTR mask)
+{
+    cpu_set_t set;
+    (void)p;
+    set_of(mask, &set);
+    return sched_setaffinity(0, sizeof set, &set) == 0;
+}
+
+/* A thread handle here is the platform layer's; only the calling thread's affinity is set (the toolkit's threads
+ * set their own as they start). */
+DWORD_PTR SetThreadAffinityMask(HANDLE t, DWORD_PTR mask)
+{
+    cpu_set_t set, old;
+    (void)t;
+    if (pthread_getaffinity_np(pthread_self(), sizeof old, &old) != 0) return 0;
+    set_of(mask, &set);
+    if (pthread_setaffinity_np(pthread_self(), sizeof set, &set) != 0) return 0;
+    return mask_of(&old);
+}
+
+BOOL GetProcessGroupAffinity(HANDLE p, PUSHORT count, PUSHORT groups)
+{
+    (void)p;
+    if (!count) return FALSE;
+    if (*count < 1) { *count = 1; SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    *count = 1;
+    if (groups) groups[0] = 0;
+    return TRUE;
+}
+
+BOOL SetThreadGroupAffinity(HANDLE t, const GROUP_AFFINITY *a, PGROUP_AFFINITY prev)
+{
+    DWORD_PTR old = SetThreadAffinityMask(t, a->Mask);
+    if (prev) { memset(prev, 0, sizeof *prev); prev->Mask = old; }
+    return old != 0;
+}
+
+BOOL GetThreadGroupAffinity(HANDLE t, PGROUP_AFFINITY a)
+{
+    cpu_set_t set;
+    (void)t;
+    if (pthread_getaffinity_np(pthread_self(), sizeof set, &set) != 0) return FALSE;
+    memset(a, 0, sizeof *a);
+    a->Mask = mask_of(&set);
+    return TRUE;
+}
+
+DWORD SetThreadIdealProcessor(HANDLE t, DWORD n) { (void)t; (void)n; return 0; }
+BOOL SetThreadIdealProcessorEx(HANDLE t, PPROCESSOR_NUMBER ideal, PPROCESSOR_NUMBER prev)
+{
+    (void)t; (void)ideal;
+    if (prev) memset(prev, 0, sizeof *prev);
+    return TRUE;
+}
+
+BOOL GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP rel,
+                                      PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX buf, PDWORD length)
+{
+    (void)rel; (void)buf; (void)length;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL GetSystemCpuSetInformation(PSYSTEM_CPU_SET_INFORMATION info, ULONG length, PULONG returned, HANDLE process,
+                                ULONG flags)
+{
+    (void)info; (void)length; (void)process; (void)flags;
+    if (returned) *returned = 0;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL SetThreadSelectedCpuSets(HANDLE t, const ULONG *ids, ULONG count) { (void)t; (void)ids; (void)count; return FALSE; }
+BOOL SetProcessDefaultCpuSets(HANDLE p, const ULONG *ids, ULONG count) { (void)p; (void)ids; (void)count; return FALSE; }
+
+VOID GetSystemInfo(LPSYSTEM_INFO si)
+{
+    memset(si, 0, sizeof *si);
+    si->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
+    si->dwPageSize = (DWORD)sysconf(_SC_PAGESIZE);
+    si->lpMinimumApplicationAddress = (LPVOID)(uintptr_t)0x10000;
+    si->lpMaximumApplicationAddress = (LPVOID)(uintptr_t)0x7FFFFFFEFFFFull;
+    si->dwNumberOfProcessors = GetActiveProcessorCount(0);
+    si->dwActiveProcessorMask = si->dwNumberOfProcessors >= 64 ? ~(DWORD_PTR)0
+                                : (((DWORD_PTR)1 << si->dwNumberOfProcessors) - 1);
+    si->dwAllocationGranularity = 65536;
+    si->wProcessorLevel = 6;
+}
+
+VOID GetNativeSystemInfo(LPSYSTEM_INFO si) { GetSystemInfo(si); }
+
+/* ---- Power --------------------------------------------------------------------------------------------------- */
+static int read_sys(const char *path, char *out, size_t size)
+{
+    FILE *f = fopen(path, "r");
+    size_t n;
+    if (!f) return 0;
+    n = fread(out, 1, size - 1, f);
+    fclose(f);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == ' ')) n--;
+    out[n] = 0;
+    return n > 0;
+}
+
+BOOL GetSystemPowerStatus(LPSYSTEM_POWER_STATUS s)
+{
+    DIR *d = opendir("/sys/class/power_supply");
+    struct dirent *e;
+    int battery = 0, ac = -1, percent = -1;
+    memset(s, 0, sizeof *s);
+    if (d) {
+        while ((e = readdir(d)) != NULL) {
+            char path[512], v[64];
+            if (e->d_name[0] == '.') continue;
+            snprintf(path, sizeof path, "/sys/class/power_supply/%s/type", e->d_name);
+            if (!read_sys(path, v, sizeof v)) continue;
+            if (!strcmp(v, "Battery")) {
+                battery = 1;
+                snprintf(path, sizeof path, "/sys/class/power_supply/%s/capacity", e->d_name);
+                if (read_sys(path, v, sizeof v)) percent = atoi(v);
+            } else if (!strcmp(v, "Mains")) {
+                snprintf(path, sizeof path, "/sys/class/power_supply/%s/online", e->d_name);
+                if (read_sys(path, v, sizeof v)) ac = atoi(v) ? 1 : (ac == 1 ? 1 : 0);
+            }
+        }
+        closedir(d);
+    }
+    s->ACLineStatus = (BYTE)(ac < 0 ? (battery ? 255 : 1) : ac);
+    s->BatteryFlag = (BYTE)(battery ? 0 : 128);                  /* 128: no system battery */
+    s->BatteryLifePercent = (BYTE)(percent < 0 ? 255 : percent);
+    s->BatteryLifeTime = s->BatteryFullLifeTime = 0xFFFFFFFFu;
+    return TRUE;
+}
+
+BOOL SetProcessInformation(HANDLE p, PROCESS_INFORMATION_CLASS cls, LPVOID info, DWORD size)
+{
+    (void)p; (void)cls; (void)info; (void)size;
+    return TRUE;   /* power throttling: the Linux scheduler decides */
+}
+
+BOOL SetThreadInformation(HANDLE t, THREAD_INFORMATION_CLASS cls, LPVOID info, DWORD size)
+{
+    (void)t; (void)cls; (void)info; (void)size;
+    return TRUE;
+}
+
+UINT timeBeginPeriod(UINT ms) { (void)ms; return TIMERR_NOERROR; }
+UINT timeEndPeriod(UINT ms) { (void)ms; return TIMERR_NOERROR; }
+DWORD timeGetTime(void) { return (DWORD)GetTickCount64(); }
+
+HANDLE AvSetMmThreadCharacteristicsW(LPCWSTR task, LPDWORD index) { (void)task; if (index) *index = 0; return (HANDLE)1; }
+BOOL AvSetMmThreadPriority(HANDLE h, AVRT_PRIORITY p) { (void)h; (void)p; return TRUE; }
+BOOL AvRevertMmThreadCharacteristics(HANDLE h) { (void)h; return TRUE; }
+
+/* ---- Known folders ------------------------------------------------------------------------------------------- */
+const GUID FOLDERID_LocalAppData     = { 0xF1B32785, 0x6FBA, 0x4FCF, { 0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91 } };
+const GUID FOLDERID_RoamingAppData   = { 0x3EB685DB, 0x65F9, 0x4CF6, { 0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D } };
+const GUID FOLDERID_Documents        = { 0xFDD39AD0, 0x238F, 0x46AF, { 0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7 } };
+const GUID FOLDERID_Desktop          = { 0xB4BFCC3A, 0xDB2C, 0x424C, { 0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41 } };
+const GUID FOLDERID_Downloads        = { 0x374DE290, 0x123F, 0x4565, { 0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B } };
+const GUID FOLDERID_Profile          = { 0x5E6C858F, 0x0E22, 0x4760, { 0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73 } };
+const GUID FOLDERID_SavedGames       = { 0x4C5C32FF, 0xBB9D, 0x43B0, { 0xB5, 0xB4, 0x2D, 0x72, 0xE5, 0x4E, 0xAA, 0xA4 } };
+const GUID FOLDERID_Programs         = { 0xA77F5D77, 0x2E2B, 0x44C3, { 0xA6, 0xA2, 0xAB, 0xA6, 0x01, 0x05, 0x4A, 0x51 } };
+const GUID FOLDERID_ProgramData      = { 0x62AB5D82, 0xFDC1, 0x4DC3, { 0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97 } };
+const GUID FOLDERID_LocalAppDataLow  = { 0xA520A1A4, 0x1780, 0x4FF6, { 0xBD, 0x18, 0x16, 0x73, 0x43, 0xC5, 0xAF, 0x16 } };
+
+static const char *home_dir(void)
+{
+    const char *h = getenv("HOME");
+    return (h && *h) ? h : "/tmp";
+}
+
+/* An XDG base directory (env, else home + fallback). */
+static void xdg_base(const char *env, const char *fallback, char *out, size_t size)
+{
+    const char *v = getenv(env);
+    if (v && v[0] == '/') snprintf(out, size, "%s", v);
+    else snprintf(out, size, "%s/%s", home_dir(), fallback);
+}
+
+/* A user directory from user-dirs.dirs (XDG_DOCUMENTS_DIR="$HOME/Documents"), else home + fallback. */
+static void xdg_user_dir(const char *key, const char *fallback, char *out, size_t size)
+{
+    char cfg[PATH_MAX], line[1024];
+    FILE *f;
+    xdg_base("XDG_CONFIG_HOME", ".config", cfg, sizeof cfg);
+    strncat(cfg, "/user-dirs.dirs", sizeof cfg - strlen(cfg) - 1);
+    snprintf(out, size, "%s/%s", home_dir(), fallback);
+    if (!(f = fopen(cfg, "r"))) return;
+    while (fgets(line, sizeof line, f)) {
+        size_t kl = strlen(key);
+        char *v, *e;
+        if (strncmp(line, key, kl) || line[kl] != '=') continue;
+        v = line + kl + 1;
+        if (*v == '"') v++;
+        e = strchr(v, '"');
+        if (e) *e = 0;
+        if (!strncmp(v, "$HOME", 5)) snprintf(out, size, "%s%s", home_dir(), v + 5);
+        else if (v[0] == '/') snprintf(out, size, "%s", v);
+        break;
+    }
+    fclose(f);
+}
+
+static int known_folder(const GUID *id, char *out, size_t size)
+{
+    if (!memcmp(id, &FOLDERID_LocalAppData, sizeof *id) || !memcmp(id, &FOLDERID_LocalAppDataLow, sizeof *id))
+        xdg_base("XDG_DATA_HOME", ".local/share", out, size);
+    else if (!memcmp(id, &FOLDERID_RoamingAppData, sizeof *id) || !memcmp(id, &FOLDERID_ProgramData, sizeof *id))
+        xdg_base("XDG_CONFIG_HOME", ".config", out, size);
+    else if (!memcmp(id, &FOLDERID_Documents, sizeof *id)) xdg_user_dir("XDG_DOCUMENTS_DIR", "Documents", out, size);
+    else if (!memcmp(id, &FOLDERID_Desktop, sizeof *id)) xdg_user_dir("XDG_DESKTOP_DIR", "Desktop", out, size);
+    else if (!memcmp(id, &FOLDERID_Downloads, sizeof *id)) xdg_user_dir("XDG_DOWNLOAD_DIR", "Downloads", out, size);
+    else if (!memcmp(id, &FOLDERID_SavedGames, sizeof *id)) xdg_base("XDG_DATA_HOME", ".local/share", out, size);
+    else if (!memcmp(id, &FOLDERID_Programs, sizeof *id)) xdg_base("XDG_DATA_HOME", ".local/share/applications", out, size);
+    else if (!memcmp(id, &FOLDERID_Profile, sizeof *id)) snprintf(out, size, "%s", home_dir());
+    else return 0;
+    return 1;
+}
+
+static void make_dirs(const char *path)
+{
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s", path);
+    for (char *s = p + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(p, 0755); *s = '/'; }
+    mkdir(p, 0755);
+}
+
+HRESULT SHGetKnownFolderPath(REFKNOWNFOLDERID id, DWORD flags, HANDLE token, PWSTR *out)
+{
+    char path[PATH_MAX];
+    size_t n;
+    (void)token;
+    if (!out) return E_INVALIDARG;
+    *out = NULL;
+    if (!id || !known_folder(id, path, sizeof path)) return E_FAIL;
+    if (flags & KF_FLAG_CREATE) make_dirs(path);
+    n = strlen(path) + 1;
+    *out = (PWSTR)CoTaskMemAlloc(n * sizeof(WCHAR));
+    w32_path_to_wide(path, *out, n);
+    return S_OK;
+}
+
+HRESULT SHGetFolderPathW(HWND w, int csidl, HANDLE token, DWORD flags, LPWSTR out)
+{
+    char path[PATH_MAX];
+    const GUID *id = (csidl & 0xFF) == CSIDL_LOCAL_APPDATA ? &FOLDERID_LocalAppData
+                   : (csidl & 0xFF) == CSIDL_APPDATA ? &FOLDERID_RoamingAppData
+                   : (csidl & 0xFF) == CSIDL_PERSONAL ? &FOLDERID_Documents : NULL;
+    (void)w; (void)token; (void)flags;
+    if (!id || !known_folder(id, path, sizeof path)) return E_FAIL;
+    if (csidl & CSIDL_FLAG_CREATE) make_dirs(path);
+    w32_path_to_wide(path, out, MAX_PATH);
+    return S_OK;
+}
+
+HRESULT SHGetFolderPathA(HWND w, int csidl, HANDLE token, DWORD flags, LPSTR out)
+{
+    wchar_t wide[MAX_PATH];
+    HRESULT hr = SHGetFolderPathW(w, csidl, token, flags, wide);
+    if (SUCCEEDED(hr)) WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, MAX_PATH, NULL, NULL);
+    return hr;
+}
+
+VOID CoTaskMemFree(LPVOID p) { free(p); }
+LPVOID CoTaskMemAlloc(SIZE_T n) { return malloc(n); }
+HRESULT CoInitializeEx(LPVOID reserved, DWORD flags) { (void)reserved; (void)flags; return S_OK; }
+HRESULT CoInitialize(LPVOID reserved) { (void)reserved; return S_OK; }
+VOID CoUninitialize(void) {}
+
+/* COM classes (the audio endpoint's volume, the shell's link maker): none here. */
+HRESULT CoCreateInstance(REFCLSID clsid, LPUNKNOWN outer, DWORD ctx, REFIID iid, LPVOID *out)
+{
+    (void)clsid; (void)outer; (void)ctx; (void)iid;
+    if (out) *out = NULL;
+    return (HRESULT)0x80040154;   /* REGDB_E_CLASSNOTREG */
+}
+
+/* ---- The shell ----------------------------------------------------------------------------------------------- */
+/* "open" of a URL, folder or document: xdg-open, detached. */
+HINSTANCE ShellExecuteA(HWND w, LPCSTR op, LPCSTR file, LPCSTR params, LPCSTR dir, INT show)
+{
+    char target[PATH_MAX];
+    char *argv[4];
+    pid_t pid;
+    (void)w; (void)op; (void)params; (void)dir; (void)show;
+    if (!file) return (HINSTANCE)(intptr_t)2;
+    if (strstr(file, "://")) snprintf(target, sizeof target, "%s", file);
+    else w32_path_resolve(file, target, sizeof target);
+    argv[0] = (char *)"xdg-open"; argv[1] = target; argv[2] = NULL;
+    if (posix_spawnp(&pid, "xdg-open", NULL, NULL, argv, environ) != 0) return (HINSTANCE)(intptr_t)2;
+    return (HINSTANCE)(intptr_t)33;   /* > 32: success */
+}
+
+HINSTANCE ShellExecuteW(HWND w, LPCWSTR op, LPCWSTR file, LPCWSTR params, LPCWSTR dir, INT show)
+{
+    char f[PATH_MAX];
+    (void)op; (void)params; (void)dir;
+    if (!file) return (HINSTANCE)(intptr_t)2;
+    WideCharToMultiByte(CP_UTF8, 0, file, -1, f, sizeof f, NULL, NULL);
+    return ShellExecuteA(w, NULL, f, NULL, NULL, show);
+}
+
+UINT GetWindowsDirectoryA(LPSTR out, UINT size) { if (size < 2) return 2; strcpy(out, "/"); return 1; }
+UINT GetSystemDirectoryW(LPWSTR out, UINT size) { if (size < 2) return 2; out[0] = L'/'; out[1] = 0; return 1; }
+
+/* ---- Debugging ----------------------------------------------------------------------------------------------- */
+
