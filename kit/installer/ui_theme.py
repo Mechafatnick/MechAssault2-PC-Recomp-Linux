@@ -36,6 +36,8 @@ def load_fonts(folder=None):
     """Make the shipped .ttf files available to this process only (FR_PRIVATE). Call before tk.Tk()."""
     folder = Path(folder or FONT_DIR)
     n = 0
+    if folder.is_dir() and not sys.platform.startswith('win'):
+        return _fontconfig(folder)
     if folder.is_dir():
         for f in sorted(folder.glob('*.ttf')):
             try:
@@ -44,8 +46,32 @@ def load_fonts(folder=None):
                 pass
     return n
 
+def _fontconfig(folder):
+    """Linux: Tk finds fonts through fontconfig, so this process gets a fontconfig file that adds `folder` to the system's
+    fonts (FONTCONFIG_FILE, before tk.Tk() starts; nothing is installed). Returns the number of .ttf files it adds."""
+    import os, tempfile
+    fonts = sorted(folder.glob('*.ttf'))
+    if not fonts or os.environ.get('FONTCONFIG_FILE'): return 0
+    try:
+        system = next((c for c in ('/etc/fonts/fonts.conf', '/usr/share/fontconfig/fonts.conf') if Path(c).is_file()), '')
+        esc = lambda t: str(t).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        conf = ('<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n'
+                + ('  <include ignore_missing="yes">%s</include>\n' % esc(system) if system else '')
+                + '  <dir>%s</dir>\n</fontconfig>\n' % esc(folder))
+        fd, path = tempfile.mkstemp(prefix='ma2-fonts-', suffix='.conf')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f: f.write(conf)
+        os.environ['FONTCONFIG_FILE'] = path
+        _loaded.append(path)
+        return len(fonts)
+    except OSError:
+        return 0
+
 def unload_fonts():
     for f in _loaded:
+        if f.endswith('.conf'):
+            try: Path(f).unlink()
+            except OSError: pass
+            continue
         try: ctypes.windll.gdi32.RemoveFontResourceExW(f, 0x10, 0)
         except Exception: pass
     _loaded.clear()
@@ -60,8 +86,8 @@ class Theme:
         fams = {f.lower(): f for f in tkfont.families(root)}
         pick = lambda *names: next((fams[n.lower()] for n in names if n.lower() in fams), 'Segoe UI')
         self.head_family = pick('Rajdhani', 'Bahnschrift', 'Segoe UI Semibold', 'Segoe UI')
-        self.mono_family = pick('Share Tech Mono', 'Consolas', 'Courier New')
-        self.body_family = pick('Segoe UI', 'Tahoma')
+        self.mono_family = pick('Share Tech Mono', 'Consolas', 'Courier New', 'DejaVu Sans Mono', 'Liberation Mono')
+        self.body_family = pick('Segoe UI', 'Tahoma', 'Noto Sans', 'Cantarell', 'Ubuntu', 'DejaVu Sans', 'Liberation Sans')
         self.fonts = {
             'h1': tkfont.Font(root, family=self.head_family, size=22, weight='bold'),
             'h2': tkfont.Font(root, family=self.head_family, size=14, weight='bold'),

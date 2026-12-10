@@ -25,7 +25,7 @@ def degrade(name, err):
 try:
     user32 = ctypes.WinDLL('user32', use_last_error=True)
     shell32 = ctypes.WinDLL('shell32')
-except OSError:                    # not Windows: every helper below degrades
+except (OSError, AttributeError):  # not Windows (no WinDLL on Linux): every helper below degrades
     user32 = shell32 = None
 
 LRESULT = ctypes.c_ssize_t
@@ -184,7 +184,7 @@ class Taskbar:
 
 # ---------------------------------------------------------------------------- dropping a file on the window (WM_DROPFILES)
 
-SUBCLASSPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM, ctypes.c_size_t, ctypes.c_size_t)
+SUBCLASSPROC = getattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE)(LRESULT, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM, ctypes.c_size_t, ctypes.c_size_t)
 
 class DropTarget:
     """DragAcceptFiles plus a window subclass that reads WM_DROPFILES. The paths are only queued here (the window procedure must

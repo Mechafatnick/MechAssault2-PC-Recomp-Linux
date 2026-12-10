@@ -16,11 +16,18 @@ TITLE = 'MechAssault 2 Expanded Installer'
 APP_ID = 'MechAssault2.PCRecomp.Installer'
 STARTUP_LOG = (None, None)
 
+def ui_logs_dir():
+    """%LOCALAPPDATA%\\MechAssault2\\Logs; on native Linux ~/.local/share/MechAssault2/Logs (linux_host.data_dir)."""
+    if sys.platform.startswith('linux'):
+        x = os.environ.get('XDG_DATA_HOME', '')
+        return (Path(x) if x.startswith('/') else Path.home() / '.local' / 'share') / 'MechAssault2' / 'Logs'
+    return Path(os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')) / 'MechAssault2' / 'Logs'
+
 def startup_log():
     """Run as the installer window (pythonw.exe has no stdout/stderr): %LOCALAPPDATA%\\MechAssault2\\Logs\\installer-ui-<time>.log
     becomes stdout and stderr, and faulthandler writes there, before anything that can fail (imports, Tcl/Tk) runs."""
     try:
-        d = Path(os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')) / 'MechAssault2' / 'Logs'
+        d = ui_logs_dir()
         d.mkdir(parents=True, exist_ok=True)
         for f in sorted(d.glob('installer-ui-*.log'), key=lambda f: f.stat().st_mtime)[:-9]:
             try: f.unlink()
@@ -184,12 +191,13 @@ def short_path(p, n):
     """A long path cut at folder boundaries: C:\\Users\\...\\Games\\MechAssault 2 Expanded (never in the middle of a name)."""
     p = str(p)
     if len(p) <= n: return p
-    parts = p.split('\\')
+    sep = '/' if p.startswith('/') else '\\'          # (native Linux: /home/.../Games/MechAssault 2 Expanded)
+    parts = p.split(sep)
     tail = []
     for part in reversed(parts[1:]):
-        if len(parts[0]) + 5 + len('\\'.join([part] + tail)) > n and tail: break
+        if len(parts[0]) + 5 + len(sep.join([part] + tail)) > n and tail: break
         tail.insert(0, part)
-    return parts[0] + '\\\u2026\\' + '\\'.join(tail)
+    return parts[0] + sep + '\u2026' + sep + sep.join(tail)
 
 def elide(text, font, width):
     """Cut text with an ellipsis so it fits `width` pixels in `font`."""
@@ -198,7 +206,9 @@ def elide(text, font, width):
     return text.rstrip() + '\u2026'
 
 def open_path(p):
-    try: os.startfile(str(p))
+    try:
+        if install.linux_host.NATIVE: subprocess.Popen(['xdg-open', str(p)], close_fds=True)      # (native Linux)
+        else: os.startfile(str(p))
     except OSError: pass
 
 def fmt_minutes(m):
@@ -799,12 +809,14 @@ class App:
     def drive_line(self):
         r = self.folder
         drive = os.path.splitdrive(self.dest)[0] or '?'
-        if r is None: return 'Drive %s \u00b7 checking' % drive, 'muted'
-        if r.free is None: return 'Drive %s' % drive, 'muted'
-        return 'Drive %s \u00b7 %.0f GB free' % (drive, r.free / precheck.GB) if r.free >= 10 * precheck.GB else \
-               'Drive %s \u00b7 %.1f GB free' % (drive, r.free / precheck.GB), ('danger' if 'space' in r.codes() else 'muted')
+        pre = 'Disk' if install.linux_host.NATIVE else 'Drive %s' % drive       # (native Linux: no drive letters)
+        if r is None: return '%s \u00b7 checking' % pre, 'muted'
+        if r.free is None: return pre, 'muted'
+        return '%s \u00b7 %.0f GB free' % (pre, r.free / precheck.GB) if r.free >= 10 * precheck.GB else \
+               '%s \u00b7 %.1f GB free' % (pre, r.free / precheck.GB), ('danger' if 'space' in r.codes() else 'muted')
 
     def tex_line(self):
+        if install.linux_host.NATIVE: return 'Original', 'enhanced textures are not made on Linux yet'
         h = self.have()
         if self.mode in ('update', 'maintain') and self.texture == 'original' and not self.videos:
             got = [TEX_NAMES[x] for x in ('4x', '2x') if h.get(x)]
@@ -1027,7 +1039,7 @@ class App:
             if not ok: tp = (('text', 'Choose your disc to continue', 'small', 'muted'), tp[1])
         else:
             tp = self.install_primary(bool(ok), label)
-        exe = Path(precheck.clean_path(self.dest)) / 'MechAssault 2.exe'
+        exe = Path(precheck.clean_path(self.dest)) / install.GAME_EXE
         if m in ('update', 'maintain') or (m == 'resume' and core_done):
             if m in ('update', 'maintain') and tp[0][0] == 'segs' and self.action() != 'addons': tp = (('segs', [('Rebuilds the game \u00b7 ', 'text')] + tp[0][1][1:], 'mono'), tp[1])
             if exe.is_file():
@@ -1987,7 +1999,7 @@ class App:
         self.footer([rp], [of, self.button('primary', 'LAUNCH', self.play, big=True)])
 
     def play(self):
-        exe = Path(precheck.clean_path(self.dest)) / 'MechAssault 2.exe'
+        exe = Path(precheck.clean_path(self.dest)) / install.GAME_EXE
         ok = self.launch('play', exe)
         if ok is False: return
         self.close()
@@ -1995,7 +2007,9 @@ class App:
     def launch(self, what, path):
         """Open a folder / select a file in Explorer / start the game. Tests replace this."""
         if what == 'select':
-            try: subprocess.Popen(['explorer.exe', '/select,' + str(path)])
+            try:
+                if install.linux_host.NATIVE: open_path(Path(path).parent)
+                else: subprocess.Popen(['explorer.exe', '/select,' + str(path)])
             except OSError: pass
         elif what == 'open': open_path(path)
         else:
@@ -2580,7 +2594,7 @@ def message_box(text):
 def open_ui_log():
     """%LOCALAPPDATA%\\MechAssault2\\Logs\\installer-ui-<time>.log; becomes stdout and stderr (pythonw has neither), so a crash leaves a trace."""
     try:
-        d = Path(os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')) / 'MechAssault2' / 'Logs'
+        d = ui_logs_dir()
         d.mkdir(parents=True, exist_ok=True)
         for f in sorted(d.glob('installer-ui-*.log'), key=lambda f: f.stat().st_mtime)[:-9]:
             try: f.unlink()
