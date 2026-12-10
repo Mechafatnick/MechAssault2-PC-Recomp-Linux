@@ -298,6 +298,9 @@ static HRESULT cached_shader(const char *source,size_t length,const char *entry,
 static int shader_under_wine(void)
 {
     static int wine=-1;
+#if defined(MA2_LINUX)
+    return 1;   /* native Linux: D3DCompile is vkd3d-shader too (platform/linux/hlslc), with the same gaps */
+#endif
     if(wine<0) {
         HMODULE nt=GetModuleHandleW(L"ntdll.dll");
         wine=nt && GetProcAddress(nt,"wine_get_version")?1:0;

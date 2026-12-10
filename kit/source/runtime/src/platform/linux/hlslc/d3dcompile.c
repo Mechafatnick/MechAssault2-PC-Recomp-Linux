@@ -153,6 +153,16 @@ HRESULT WINAPI D3DCompile(LPCVOID src, SIZE_T size, LPCSTR name, const D3D_SHADE
     ci.log_level = VKD3D_SHADER_LOG_ERROR;
     ci.source_name = name;
     r = vkd3d_shader_compile(&ci, &code, &msg);
+    if (r < 0) {
+        /* Callers often drop the error blob (the game's shader workers do): the first failures of a run say why here.
+         * RECOMP_SHADER_FAIL_DUMP=<folder> has the game write the sources. */
+        static atomic_int logged;
+        if (atomic_fetch_add(&logged, 1) < 8) {
+            const char *m = msg && *msg ? msg : "(no message)";
+            fprintf(stderr, "[D3DCOMPILE] vkd3d-shader failed (%d) on %s %s: %.600s%s", r, target ? target : "?",
+                    entry ? entry : "?", m, m[strlen(m) - 1] == '\n' ? "" : "\n");
+        }
+    }
     if (msg) {
         if (errs && *msg) *errs = blob_new(msg, strlen(msg) + 1);
         vkd3d_shader_free_messages(msg);

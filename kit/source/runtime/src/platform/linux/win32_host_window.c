@@ -49,6 +49,11 @@ static void *ui_thread(void *unused)
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    /* GDI drawing (StretchDIBits) goes through the window's surface. SDL's default makes that surface with an
+     * accelerated renderer, which takes the window for itself (on X11 it can recreate it with SDL_WINDOW_OPENGL), and
+     * DXVK's Vulkan surface on the same window is then lost: VK_ERROR_SURFACE_LOST_KHR, or no swapchain at all. The
+     * native framebuffer leaves the window as it is. */
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "[WINDOW] SDL3's video did not start: %s\n", SDL_GetError());
         pthread_mutex_lock(&s_ui_mx);
@@ -2619,7 +2624,7 @@ static void SDLCALL blt_cb(void *v)
     int bw, bh, top_down;
     SDL_Rect sr, dr;
     if (!s) return;
-    /* A window DXVK presents to has no software surface: nothing to do. */
+    /* No software surface (a video driver without a native framebuffer, such as Wayland's): nothing is drawn. */
     dst = SDL_GetWindowSurface(s);
     if (!dst) return;
     if (o->is_fill) {
