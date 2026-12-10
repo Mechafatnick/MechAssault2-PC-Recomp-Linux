@@ -69,8 +69,25 @@ The install folder holds `MechAssault2` (the game), `lib/` (DXVK, found through 
 The toolkit writes the generated code in text mode, CRLF on Windows; on Linux the installer writes the same CRLF text
 before the patch set is applied, so every file is checked against the same SHA-256 as on Windows.
 
-Not yet on native Linux: the enhanced textures and videos, shaders built ahead of time, the installer window, the
-scenario editor, self-update and the report helper. `MA2_DXVK_DIR` and `MA2_WINE_DIR` use builds of your own;
+The installer window is the Windows one: `python3 kit/installer/gui.py` (it needs Tk: `python3-tk`). Its Windows
+polish (title bar colour, taskbar progress, dropping a file on it) falls back to plain, and the shipped fonts reach Tk
+through a fontconfig file of its own.
+
+The Scenario Editor is built with the game when the kit has its source (a checkout: `editor/CMakeLists.txt`; it also
+fetches DirectXMath's headers) and installed as `MA2ScenarioEditor`, which the game's Editor button starts. Its Windows
+code runs over the same platform layer: ImGui's Win32 backend on the SDL3 window layer, its file pickers on the
+desktop's own dialog (SDL3: the portal, zenity or kdialog), Windows' fonts as the desktop's nearest faces
+(fontconfig), and Linux paths for its `std::filesystem` code (`w32_posix_paths`). By hand:
+
+```sh
+cmake -S editor -B build-editor -G Ninja -DCMAKE_BUILD_TYPE=Release -DMA2_DXVK_DIR=<dxvk> -DMA2_WINE_DIR=<wine> \
+      -DMA2_DXMATH_DIR=<DirectXMath>/Inc
+ninja -C build-editor ma2_scenario_editor fmt_test
+```
+
+Not yet on native Linux: the enhanced textures and videos, shaders built ahead of time, self-update, the report helper,
+and the editor's live session with the game (named file mappings between processes): started from the game, the
+editor opens beside it and the game carries on when it closes, as with the older protocol. `MA2_DXVK_DIR` and `MA2_WINE_DIR` use builds of your own;
 `MA2_DEPS_DIR` moves the cache.
 
 ## Checking
@@ -83,5 +100,5 @@ needs DXVK's headers: `-DMA2_DXVK_INCLUDE=<dxvk>/include/native`.
 - [x] The runtime and game layer compile (`linux_check.py`)
 - [ ] The game links and runs from a disc (links with the generated code; first runs on hardware pending)
 - [x] The installer builds the game natively (`install.py` on Linux, `linux_host.py`)
-- [ ] The installer's interface
-- [ ] The scenario editor
+- [x] The installer's interface (`gui.py`)
+- [x] The scenario editor builds and starts (first use on hardware pending)

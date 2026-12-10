@@ -12,14 +12,15 @@ their Linux counterparts:
               capstone 5.0.7 (PyPI)             the toolkit's disassembler ~/.cache/MechAssault2/deps/python/...
   build     CMake + Ninja with the system's C/C++ compiler (GCC or Clang); FFmpeg and SDL3 are the system's
   install   MechAssault2 (the game), lib/ (DXVK, found through the game's $ORIGIN/lib), the licences, documents and defaults;
-            a menu entry and a desktop icon (.desktop) instead of Windows shortcuts
+            MA2ScenarioEditor when the kit has the editor's source (editor/CMakeLists.txt; DirectXMath fetched for it);
+            menu entries and a desktop icon (.desktop) instead of Windows shortcuts
 
 The analysis, translation, generated code, PC fixes, PC menus and settings are the Windows installer's own code, run as
 they are. The toolkit writes the generated code in text mode, which is CRLF on Windows: the patch set's checks are of
 those bytes, so the Linux run writes the same CRLF text before the patches are applied (patch()).
 
 Not yet on native Linux (said in the log, and the install goes on without them): the enhanced textures and videos, the
-shaders built ahead of time, the scenario editor's shortcut, self-update and the problem-report helper.
+shaders built ahead of time, self-update and the problem-report helper. The window is gui.py, as on Windows.
 
 Maintainers: MA2_DXVK_DIR=<prefix> and MA2_WINE_DIR=<checkout> use your own builds; MA2_DEPS_DIR=<folder> moves the cache.
 """
@@ -34,6 +35,7 @@ EDITOR_BIN = 'MA2ScenarioEditor'             # the Scenario Editor ("MA2 Scenari
 BUILT_BIN = 'mechassault2_recomp'            # what the build makes (build/mechassault2_recomp)
 DESKTOP_ID = 'mechassault2-expanded'         # <id>.desktop in the applications menu and on the desktop
 ICON = 'mechassault2-expanded.png'           # beside the game: the 256 px picture inside data/app.ico
+EDITOR_ICON = 'ma2-scenario-editor.png'      # the editor's (editor/res/ma2se.ico)
 GB = 1024 ** 3
 
 
@@ -412,7 +414,7 @@ def adapt(m):
     def manifest_files(dest):
         dest = Path(dest)
         out = _manifest_files(dest)
-        out += [n for n in (GAME_BIN, EDITOR_BIN, ICON) if (dest / n).is_file()]
+        out += [n for n in (GAME_BIN, EDITOR_BIN, ICON, EDITOR_ICON) if (dest / n).is_file()]
         if (dest / 'lib').is_dir(): out += sorted(p.relative_to(dest).as_posix() for p in (dest / 'lib').rglob('*') if p.is_file())
         return out
     m.manifest_files = manifest_files
@@ -649,6 +651,8 @@ def adapt(m):
             if ed.is_file():
                 self.place(ed, self.dest / EDITOR_BIN); os.chmod(self.dest / EDITOR_BIN, 0o755)
                 self.log('  %s (the Scenario Editor)' % EDITOR_BIN)
+                epng = icon_png(KIT.parent / 'editor' / 'res' / 'ma2se.ico')
+                if epng: (self.dest / EDITOR_ICON).write_bytes(epng)
             png = icon_png(HERE / 'data' / 'app.ico')
             if png: (self.dest / ICON).write_bytes(png)
             if self.unchanged: self.log('  %d file(s) were already up to date and were left as they are' % self.unchanged)
@@ -669,7 +673,8 @@ def adapt(m):
                 except OSError as e:
                     self.log('  (the %s entry was not made: %s)' % ('menu' if where == 'start' else 'desktop', e))
             if 'editor' in want and (self.dest / EDITOR_BIN).is_file():
-                editor = desktop_entry('MA2 Scenario Editor', self.dest / EDITOR_BIN, self.dest, self.dest / ICON,
+                editor = desktop_entry('MA2 Scenario Editor', self.dest / EDITOR_BIN, self.dest,
+                                       self.dest / (EDITOR_ICON if (self.dest / EDITOR_ICON).is_file() else ICON),
                                        'MechAssault 2 Scenario Editor')
                 try:
                     base = known_folder('start'); base.mkdir(parents=True, exist_ok=True)
