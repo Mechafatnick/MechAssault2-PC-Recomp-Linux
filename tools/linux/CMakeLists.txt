@@ -66,7 +66,7 @@ include_directories(
 set(RUNTIME_SOURCES
     src/platform/pc_frontend.c src/platform/win32_compat.c
     src/platform/linux/win32_host.c src/platform/linux/win32_host_sys.c src/platform/linux/win32_host_window.c
-    src/platform/linux/win32_host_seh.c
+    src/platform/linux/win32_host_seh.c src/platform/linux/win32_host_audio.c
     src/kernel/kernel_path.c src/kernel/kernel_pool.c src/kernel/kernel_rtl.c src/kernel/kernel_memory.c
     src/kernel/kernel_file.c src/kernel/kernel_thread.c src/kernel/kernel_sync.c src/kernel/kernel_hal.c
     src/kernel/kernel_xbox.c src/kernel/kernel_ob.c src/kernel/kernel_io.c src/kernel/kernel_crypto.c

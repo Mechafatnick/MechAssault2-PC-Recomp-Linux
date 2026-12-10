@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <string.h>
 #include <strings.h>
@@ -341,36 +342,114 @@ static __inline__ errno_t wcscat_s(wchar_t *dst, size_t size, const wchar_t *src
     if (have >= size) return EINVAL;
     return wcsncpy_s(dst + have, size - have, src, _TRUNCATE);
 }
+/* MSVC's wide printf reads %s and %c as wide (and %S, %hs as narrow); the C library reads %s as narrow. The wide
+ * printf functions below rewrite the format to the C library's spelling first: %s/%ls/%ws -> %ls, %hs/%S -> %s,
+ * likewise for c; %I64 -> %ll, %I32 -> nothing, %I -> %z. */
+static __inline__ const wchar_t *ma2_wfmt(const wchar_t *f, wchar_t *out, size_t cap)
+{
+    const wchar_t *start = f;
+    size_t o = 0;
+    if (!f) return f;
+    while (*f) {
+        if (o + 4 >= cap) return start;   /* too long to rewrite: as written */
+        if (*f != L'%') { out[o++] = *f++; continue; }
+        out[o++] = *f++;
+        if (*f == L'%') { out[o++] = *f++; continue; }
+        while (*f && wcschr(L"-+ #0123456789.*", *f) && o + 4 < cap) out[o++] = *f++;
+        {
+            int narrow = -1;   /* -1: no s/c modifier seen */
+            if (*f == L'h' && (f[1] == L's' || f[1] == L'c' || f[1] == L'S' || f[1] == L'C')) { narrow = 1; f++; }
+            else if ((*f == L'l' || *f == L'w') && (f[1] == L's' || f[1] == L'c' || f[1] == L'S' || f[1] == L'C')) { narrow = 0; f++; }
+            else if (*f == L'I' && f[1] == L'6' && f[2] == L'4') { out[o++] = L'l'; out[o++] = L'l'; f += 3; }
+            else if (*f == L'I' && f[1] == L'3' && f[2] == L'2') { f += 3; }
+            else if (*f == L'I') { out[o++] = L'z'; f++; }
+            if (*f == L's' || *f == L'c' || *f == L'S' || *f == L'C') {
+                int upper = *f == L'S' || *f == L'C';
+                if (narrow < 0) narrow = upper;
+                if (!narrow) out[o++] = L'l';
+                out[o++] = (*f == L's' || *f == L'S') ? L's' : L'c';
+                f++;
+            }
+        }
+    }
+    out[o] = 0;
+    return out;
+}
+#define MA2_WFMT_CAP 1024
 static __inline__ int vswprintf_s(wchar_t *dst, size_t size, const wchar_t *fmt, va_list ap)
 {
-    return vswprintf(dst, size, fmt, ap);
+    wchar_t f[MA2_WFMT_CAP];
+    int n = vswprintf(dst, size, ma2_wfmt(fmt, f, MA2_WFMT_CAP), ap);
+    if (n < 0 && dst && size) dst[0] = 0;
+    return n;
 }
 static __inline__ int swprintf_s(wchar_t *dst, size_t size, const wchar_t *fmt, ...)
 {
     va_list ap;
     int n;
     va_start(ap, fmt);
-    n = vswprintf(dst, size, fmt, ap);
+    n = vswprintf_s(dst, size, fmt, ap);
     va_end(ap);
+    return n;
+}
+static __inline__ int _vsnwprintf_s(wchar_t *dst, size_t size, size_t count, const wchar_t *fmt, va_list ap)
+{
+    wchar_t f[MA2_WFMT_CAP];
+    size_t lim = (count == _TRUNCATE || count >= size) ? size : count + 1;
+    int n = vswprintf(dst, lim, ma2_wfmt(fmt, f, MA2_WFMT_CAP), ap);
+    if (n < 0 && lim) dst[lim - 1] = 0;
     return n;
 }
 static __inline__ int _snwprintf_s(wchar_t *dst, size_t size, size_t count, const wchar_t *fmt, ...)
 {
     va_list ap;
     int n;
-    size_t lim = (count == _TRUNCATE || count >= size) ? size : count + 1;
     va_start(ap, fmt);
-    n = vswprintf(dst, lim, fmt, ap);
+    n = _vsnwprintf_s(dst, size, count, fmt, ap);
     va_end(ap);
-    if (n < 0 && lim) dst[lim - 1] = 0;
     return n;
 }
-#define _snwprintf                  swprintf
-#define _vsnwprintf                 vswprintf
+static __inline__ int ma2_vsnwprintf(wchar_t *dst, size_t count, const wchar_t *fmt, va_list ap)
+{
+    wchar_t f[MA2_WFMT_CAP];
+    return vswprintf(dst, count, ma2_wfmt(fmt, f, MA2_WFMT_CAP), ap);
+}
+static __inline__ int ma2_snwprintf(wchar_t *dst, size_t count, const wchar_t *fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = ma2_vsnwprintf(dst, count, fmt, ap);
+    va_end(ap);
+    return n;
+}
+#define _snwprintf                  ma2_snwprintf
+#define _vsnwprintf                 ma2_vsnwprintf
 #define _wtof(s)                    wcstod((s), NULL)
 #define _wcslwr(s)                  ma2_wcslwr(s)
 static __inline__ wchar_t *ma2_wcslwr(wchar_t *s) { for (wchar_t *p = s; p && *p; p++) *p = (wchar_t)towlower(*p); return s; }
 static __inline__ wchar_t *wcstok_s(wchar_t *s, const wchar_t *d, wchar_t **ctx) { return wcstok(s, d, ctx); }
+
+#ifdef __cplusplus
+/* MSVC's C++ overloads that take the destination array's size from its type. */
+template <size_t N> static inline errno_t strcpy_s(char (&d)[N], const char *s) { return strcpy_s(d, N, s); }
+template <size_t N> static inline errno_t strcat_s(char (&d)[N], const char *s) { return strcat_s(d, N, s); }
+template <size_t N> static inline errno_t strncpy_s(char (&d)[N], const char *s, size_t c) { return strncpy_s(d, N, s, c); }
+template <size_t N> static inline errno_t strncat_s(char (&d)[N], const char *s, size_t c) { return strncat_s(d, N, s, c); }
+template <size_t N> static inline int vsprintf_s(char (&d)[N], const char *f, va_list ap) { return vsprintf_s(d, N, f, ap); }
+template <size_t N> static inline int sprintf_s(char (&d)[N], const char *f, ...)
+{ va_list ap; va_start(ap, f); int n = vsprintf_s(d, N, f, ap); va_end(ap); return n; }
+template <size_t N> static inline int _snprintf_s(char (&d)[N], size_t c, const char *f, ...)
+{ va_list ap; va_start(ap, f); int n = _vsnprintf_s(d, N, c, f, ap); va_end(ap); return n; }
+template <size_t N> static inline errno_t wcscpy_s(wchar_t (&d)[N], const wchar_t *s) { return wcscpy_s(d, N, s); }
+template <size_t N> static inline errno_t wcscat_s(wchar_t (&d)[N], const wchar_t *s) { return wcscat_s(d, N, s); }
+template <size_t N> static inline errno_t wcsncpy_s(wchar_t (&d)[N], const wchar_t *s, size_t c) { return wcsncpy_s(d, N, s, c); }
+template <size_t N> static inline int vswprintf_s(wchar_t (&d)[N], const wchar_t *f, va_list ap) { return vswprintf_s(d, N, f, ap); }
+template <size_t N> static inline int swprintf_s(wchar_t (&d)[N], const wchar_t *f, ...)
+{ va_list ap; va_start(ap, f); int n = vswprintf_s(d, N, f, ap); va_end(ap); return n; }
+template <size_t N> static inline int _snwprintf_s(wchar_t (&d)[N], size_t c, const wchar_t *f, ...)
+{ va_list ap; va_start(ap, f); int n = _vsnwprintf_s(d, N, c, f, ap); va_end(ap); return n; }
+#endif
 
 /* ---- SAL annotations (<sal.h>): nothing to the compiler ----------------------------------------------------- */
 #define _In_

@@ -417,7 +417,7 @@ int     GetSystemMetricsForDpi(int index, UINT dpi);
 typedef void *DPI_AWARENESS_CONTEXT;
 #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE    ((DPI_AWARENESS_CONTEXT)-3)
 #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)-4)
-#define DPI_ENUMS_DECLARED
+#define _DPI_AWARENESS_CONTEXTS_
 #define USER_DEFAULT_SCREEN_DPI 96
 UINT    GetDpiForWindow(HWND w);
 UINT    GetDpiForSystem(void);
@@ -459,6 +459,7 @@ DWORD   SetThreadExecutionState(DWORD flags);
 #define IDC_APPSTARTING MAKEINTRESOURCEA(32650)
 #define IDI_APPLICATION MAKEINTRESOURCEA(32512)
 HCURSOR LoadCursorA(HINSTANCE inst, LPCSTR name);
+#define LoadCursor LoadCursorA
 HCURSOR LoadCursorW(HINSTANCE inst, LPCWSTR name);
 HICON   LoadIconA(HINSTANCE inst, LPCSTR name);
 HICON   LoadIconW(HINSTANCE inst, LPCWSTR name);
@@ -701,6 +702,10 @@ int     FillRect(HDC dc, const RECT *r, HBRUSH b);
 HBRUSH  CreateSolidBrush(COLORREF c);
 BOOL    DeleteObject(HGDIOBJ o);
 int     GetDeviceCaps(HDC dc, int index);
+HRGN    CreateRectRgn(int l, int t, int r, int b);
+typedef struct __attribute__((packed)) tagBITMAPFILEHEADER {
+    WORD bfType; DWORD bfSize; WORD bfReserved1, bfReserved2; DWORD bfOffBits;
+} BITMAPFILEHEADER, *PBITMAPFILEHEADER;
 #define LOGPIXELSX 88
 #define LOGPIXELSY 90
 
@@ -749,12 +754,39 @@ DWORD   XInputGetCapabilities(DWORD user, DWORD flags, XINPUT_CAPABILITIES *caps
 DWORD   XInputGetBatteryInformation(DWORD user, BYTE type, XINPUT_BATTERY_INFORMATION *info);
 void    XInputEnable(BOOL enable);
 
+/* ---- Locale ------------------------------------------------------------------------------------------------- */
+typedef DWORD LCID;
+typedef DWORD LCTYPE;
+#define MAKELCID(lang, sort)        ((DWORD)((((DWORD)((WORD)(sort))) << 16) | ((DWORD)((WORD)(lang)))))
+#define MAKELANGID(p, s)            ((((WORD)(s)) << 10) | (WORD)(p))
+#define SORT_DEFAULT                0x0
+#define LANG_NEUTRAL                0x00
+#define SUBLANG_DEFAULT             0x01
+#define LOCALE_RETURN_NUMBER        0x20000000u
+#define LOCALE_IDEFAULTANSICODEPAGE 0x00001004u
+#define LOCALE_USER_DEFAULT         0x0400u
+#define LOCALE_SYSTEM_DEFAULT       0x0800u
+#define LOCALE_SISO639LANGNAME      0x00000059u
+#define LOCALE_SISO3166CTRYNAME     0x0000005Au
+#define LOCALE_NAME_MAX_LENGTH      85
+int     GetLocaleInfoA(LCID lcid, LCTYPE type, LPSTR out, int size);
+int     GetLocaleInfoW(LCID lcid, LCTYPE type, LPWSTR out, int size);
+int     GetUserDefaultLocaleName(LPWSTR out, int size);
+LCID    GetUserDefaultLCID(void);
+WORD    GetUserDefaultUILanguage(void);
+#ifndef LPTSTR
+typedef LPSTR LPTSTR;
+typedef LPCSTR LPCTSTR;
+#endif
+
 /* ---- This port --------------------------------------------------------------------------------------------- */
 /* The SDL_Window behind an HWND (it is the HWND), or NULL for one that is not a window. */
 void   *w32_sdl_window(HWND w);
 /* Starts this layer's UI thread, which initializes SDL3 (video and gamepads) and owns its windows; 1 when SDL's
  * video is up. Loading SDL3 (LoadLibrary) calls it first, so SDL is always started on that thread. */
 int     w32_ui_ensure(void);
+/* Runs fn(arg) on the UI thread and waits for it (SDL calls that belong on SDL's main thread). */
+void    w32_ui_call(void (*fn)(void *), void *arg);
 
 #ifdef __cplusplus
 }

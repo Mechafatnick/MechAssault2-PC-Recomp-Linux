@@ -105,6 +105,8 @@ static void ui_call(SDL_MainThreadCallback fn, void *arg)
     else SDL_RunOnMainThread(fn, arg, true);
 }
 
+void w32_ui_call(void (*fn)(void *), void *arg) { ui_call((SDL_MainThreadCallback)fn, arg); }
+
 /* ==== Windows and classes ====================================================================================== */
 typedef struct {
     char    name[64];
@@ -1558,7 +1560,8 @@ WND_FLAG(IsWindow, TRUE)
 WND_FLAG(IsWindowVisible, w->visible != 0)
 WND_FLAG(IsIconic, w->minimized != 0)
 WND_FLAG(IsZoomed, w->maximized != 0)
-WND_FLAG(IsWindowUnicode, w->cls >= 0 && s_class[w->cls].unicode)
+/* Every window gets its characters as UTF-16 (WM_CHAR from SDL's text): a Unicode window, whatever its class. */
+WND_FLAG(IsWindowUnicode, TRUE)
 #undef WND_FLAG
 
 BOOL IsChild(HWND parent, HWND w) { (void)parent; (void)w; return FALSE; }
@@ -2371,6 +2374,8 @@ BOOL SetBrushOrgEx(HDC dc, int x, int y, LPPOINT old) { (void)dc; (void)x; (void
 HGDIOBJ GetStockObject(int i) { return (HGDIOBJ)(uintptr_t)(i + 1); }
 HBRUSH CreateSolidBrush(COLORREF c) { return (HBRUSH)(uintptr_t)(c | 0x1000000u); }
 BOOL DeleteObject(HGDIOBJ o) { (void)o; return TRUE; }
+HRGN CreateRectRgn(int l, int t, int r, int b) { (void)l; (void)t; (void)r; (void)b; return (HRGN)(uintptr_t)1; }
+
 int GetDeviceCaps(HDC dc, int index)
 {
     (void)dc;
@@ -2600,3 +2605,47 @@ DWORD XInputGetBatteryInformation(DWORD user, BYTE type, XINPUT_BATTERY_INFORMAT
 }
 
 void XInputEnable(BOOL enable) { s_xi_enabled = enable != 0; }
+
+/* ==== Locale: the user's language from the environment ========================================================= */
+static const char *locale_lang(void)
+{
+    const char *l = getenv("LC_ALL");
+    if (!l || !*l) l = getenv("LC_MESSAGES");
+    if (!l || !*l) l = getenv("LANG");
+    return l && *l && strcmp(l, "C") && strcmp(l, "POSIX") ? l : "en_US";
+}
+
+int GetLocaleInfoA(LCID lcid, LCTYPE type, LPSTR out, int size)
+{
+    char v[16];
+    const char *l = locale_lang();
+    (void)lcid;
+    if (type & LOCALE_RETURN_NUMBER) return 0;   /* no code pages: the callers fall back to UTF-16 / CP_ACP */
+    if ((type & 0xFFFF) == LOCALE_SISO639LANGNAME) { snprintf(v, sizeof v, "%.2s", l); }
+    else if ((type & 0xFFFF) == LOCALE_SISO3166CTRYNAME) { snprintf(v, sizeof v, "%.2s", strlen(l) >= 5 && l[2] == '_' ? l + 3 : "US"); }
+    else return 0;
+    if (!out || size <= 0) return (int)strlen(v) + 1;
+    snprintf(out, (size_t)size, "%s", v);
+    return (int)strlen(out) + 1;
+}
+
+int GetLocaleInfoW(LCID lcid, LCTYPE type, LPWSTR out, int size)
+{
+    char a[16];
+    int n = GetLocaleInfoA(lcid, type, a, sizeof a);
+    if (!n) return 0;
+    return MultiByteToWideChar(CP_UTF8, 0, a, -1, out, size);
+}
+
+int GetUserDefaultLocaleName(LPWSTR out, int size)
+{
+    char a[LOCALE_NAME_MAX_LENGTH];
+    const char *l = locale_lang();
+    size_t i;
+    snprintf(a, sizeof a, "%s", l);
+    for (i = 0; a[i]; i++) { if (a[i] == '.' || a[i] == '@') { a[i] = 0; break; } if (a[i] == '_') a[i] = '-'; }
+    return MultiByteToWideChar(CP_UTF8, 0, a, -1, out, size);
+}
+
+LCID GetUserDefaultLCID(void) { return 0x0409; }
+WORD GetUserDefaultUILanguage(void) { return 0x0409; }

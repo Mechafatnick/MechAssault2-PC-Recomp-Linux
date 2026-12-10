@@ -516,14 +516,40 @@ BOOL CreatePipe(PHANDLE rd, PHANDLE wr, LPSECURITY_ATTRIBUTES sa, DWORD size)
     return TRUE;
 }
 
-/* ---- Standard handles and the console ------------------------------------------------------------------------ */
+/* ---- Standard handles and the console ------------------------------------------------------------------------
+ * A descriptor's HANDLE wraps the descriptor itself, one per descriptor, so the C runtime's view (_get_osfhandle) and
+ * the standard handles agree. SetStdHandle changes what GetStdHandle returns, as on Windows, not descriptor 0-2. */
+static HANDLE s_fd_handle[256];
+static pthread_mutex_t s_fd_lock = PTHREAD_MUTEX_INITIALIZER;
 static HANDLE s_std[3];
 static pthread_once_t s_std_once = PTHREAD_ONCE_INIT;
+
+intptr_t _get_osfhandle(int fd)
+{
+    HANDLE h;
+    if (fd < 0 || fd >= 256 || fcntl(fd, F_GETFD) < 0) { errno = EBADF; return (intptr_t)INVALID_HANDLE_VALUE; }
+    pthread_mutex_lock(&s_fd_lock);
+    if (!s_fd_handle[fd]) s_fd_handle[fd] = w32_open_handle(fd, NULL);
+    h = s_fd_handle[fd];
+    pthread_mutex_unlock(&s_fd_lock);
+    return (intptr_t)h;
+}
+
+int _open_osfhandle(intptr_t handle, int flags)
+{
+    int fd = w32_handle_fd((HANDLE)handle), copy;
+    (void)flags;
+    if (fd < 0) { errno = EBADF; return -1; }
+    copy = dup(fd);
+    if (copy >= 0) CloseHandle((HANDLE)handle);   /* the descriptor owns it now */
+    return copy;
+}
+
 static void std_init(void)
 {
-    s_std[0] = w32_open_handle(dup(0), NULL);
-    s_std[1] = w32_open_handle(dup(1), NULL);
-    s_std[2] = w32_open_handle(dup(2), NULL);
+    s_std[0] = (HANDLE)_get_osfhandle(0);
+    s_std[1] = (HANDLE)_get_osfhandle(1);
+    s_std[2] = (HANDLE)_get_osfhandle(2);
 }
 
 HANDLE GetStdHandle(DWORD which)
@@ -538,10 +564,11 @@ HANDLE GetStdHandle(DWORD which)
 
 BOOL SetStdHandle(DWORD which, HANDLE h)
 {
-    int fd = w32_handle_fd(h), target = which == STD_INPUT_HANDLE ? 0 : which == STD_OUTPUT_HANDLE ? 1 : 2;
+    int i = which == STD_INPUT_HANDLE ? 0 : which == STD_OUTPUT_HANDLE ? 1 : which == STD_ERROR_HANDLE ? 2 : -1;
     pthread_once(&s_std_once, std_init);
-    if (fd < 0) return FALSE;
-    return dup2(fd, target) >= 0;
+    if (i < 0) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    s_std[i] = h;
+    return TRUE;
 }
 
 /* The terminal the game was started from is its console already. */
@@ -1004,3 +1031,11 @@ LONG BCryptFinishHash(BCRYPT_HASH_HANDLE hash, PUCHAR out, ULONG size, ULONG fla
 }
 
 LONG BCryptDestroyHash(BCRYPT_HASH_HANDLE hash) { free(hash); return 0; }
+
+/* ---- Versions ---------------------------------------------------------------------------------------------- */
+ULONGLONG VerSetConditionMask(ULONGLONG mask, DWORD type, BYTE condition)
+{
+    int i;
+    for (i = 0; i < 8; i++) if (type & (1u << i)) mask |= (ULONGLONG)(condition & 7) << (i * 3);
+    return mask;
+}

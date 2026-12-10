@@ -81,6 +81,10 @@ size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 #endif
 
 #define MB_ERR_INVALID_CHARS          0x00000008u
+#define MB_PRECOMPOSED                0x00000001u
+#define MB_COMPOSITE                  0x00000002u
+#define WC_NO_BEST_FIT_CHARS          0x00000400u
+#define ANYSIZE_ARRAY                 1
 #define WC_ERR_INVALID_CHARS          0x00000080u
 #define WC_NO_BEST_FIT_CHARS          0x00000400u
 #define CP_OEMCP                      1u
@@ -422,6 +426,7 @@ typedef struct _SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX {
 #define LTP_PC_SMT 0x1
 BOOL   GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP rel,
                                         PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX buf, PDWORD length);
+typedef enum _CPU_SET_INFORMATION_TYPE { CpuSetInformation } CPU_SET_INFORMATION_TYPE;
 typedef struct _SYSTEM_CPU_SET_INFORMATION {
     DWORD Size; DWORD Type;
     union {
@@ -522,6 +527,47 @@ HINSTANCE ShellExecuteA(HWND w, LPCSTR op, LPCSTR file, LPCSTR params, LPCSTR di
 HINSTANCE ShellExecuteW(HWND w, LPCWSTR op, LPCWSTR file, LPCWSTR params, LPCWSTR dir, INT show);
 UINT   GetWindowsDirectoryA(LPSTR out, UINT size);
 UINT   GetSystemDirectoryW(LPWSTR out, UINT size);
+
+/* ---- The C runtime's descriptors and handles ----------------------------------------------------------------------
+ * A HANDLE for descriptor 0-2 is the standard handle; for any other, one wrapping that descriptor (kept per
+ * descriptor). _open_osfhandle gives a descriptor that owns a copy of the handle's file and closes the handle. */
+intptr_t _get_osfhandle(int fd);
+int      _open_osfhandle(intptr_t handle, int flags);
+
+/* ---- Versions and modules ------------------------------------------------------------------------------------ */
+typedef struct _OSVERSIONINFOW {
+    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId; WCHAR szCSDVersion[128];
+} OSVERSIONINFOW, *POSVERSIONINFOW, *LPOSVERSIONINFOW, RTL_OSVERSIONINFOW, *PRTL_OSVERSIONINFOW;
+typedef struct _OSVERSIONINFOA {
+    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId; CHAR szCSDVersion[128];
+} OSVERSIONINFOA, *LPOSVERSIONINFOA;
+typedef struct _OSVERSIONINFOEXW {
+    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId; WCHAR szCSDVersion[128];
+    WORD wServicePackMajor, wServicePackMinor, wSuiteMask; BYTE wProductType, wReserved;
+} OSVERSIONINFOEXW, *LPOSVERSIONINFOEXW;
+typedef OSVERSIONINFOEXW RTL_OSVERSIONINFOEXW, *PRTL_OSVERSIONINFOEXW;
+#define VER_MINORVERSION     0x0000001u
+#define VER_MAJORVERSION     0x0000002u
+#define VER_BUILDNUMBER      0x0000004u
+#define VER_EQUAL            1
+#define VER_GREATER          2
+#define VER_GREATER_EQUAL    3
+ULONGLONG VerSetConditionMask(ULONGLONG mask, DWORD type, BYTE condition);
+#define VER_SET_CONDITION(m, t, c) ((m) = VerSetConditionMask((m), (t), (c)))
+#define THREAD_MODE_BACKGROUND_BEGIN 0x00010000
+#define THREAD_MODE_BACKGROUND_END   0x00020000
+#define DLL_PROCESS_DETACH 0
+#define DLL_PROCESS_ATTACH 1
+#define DLL_THREAD_ATTACH  2
+#define DLL_THREAD_DETACH  3
+#ifndef NTAPI
+#define NTAPI
+#endif
+/* TLS callbacks are a PE feature: none runs here (exit work is done by atexit, as the callers also arrange). */
+typedef VOID (NTAPI *PIMAGE_TLS_CALLBACK)(PVOID module, DWORD reason, PVOID reserved);
+#ifndef RPC_E_CHANGED_MODE
+#define RPC_E_CHANGED_MODE ((HRESULT)0x80010106L)
+#endif
 
 /* ---- Debugging ----------------------------------------------------------------------------------------------- */
 BOOL   IsDebuggerPresent(void);

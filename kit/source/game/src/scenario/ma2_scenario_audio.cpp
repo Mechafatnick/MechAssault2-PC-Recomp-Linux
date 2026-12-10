@@ -117,6 +117,7 @@ extern "C" int ma2_scn_audio_play(uint32_t cue)
 // While the Scenario Editor opened from Custom Scenarios is up, the game's own sound (menu music
 // from the APU, clips above) is muted at the Windows mixer: every audio session of this process on
 // the default output device (ISimpleAudioVolume), restored on return.
+#if defined(_WIN32)
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 extern "C" void ma2_scn_audio_mute_process(int mute)
@@ -149,3 +150,12 @@ extern "C" void ma2_scn_audio_mute_process(int mute)
     if (en) en->Release();
     fprintf(stderr, "[SCENARIO] editor: game sound %s (%d session(s))\n", mute ? "muted" : "restored", done);
 }
+#else
+// Linux: every XAudio2 engine of this process (the APU's and the clips') is muted at its output, which is what
+// muting the process's audio sessions does on Windows.
+extern "C" void ma2_scn_audio_mute_process(int mute)
+{
+    w32_audio_set_process_mute(mute);
+    fprintf(stderr, "[SCENARIO] editor: game sound %s\n", mute ? "muted" : "restored");
+}
+#endif

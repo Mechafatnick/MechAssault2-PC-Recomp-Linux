@@ -14,7 +14,7 @@
 
 /* The XAudio2 backend is Windows-only. On Linux all xa2_* functions are
  * stubbed to report inactive; real audio output via SDL2 comes later. */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)   /* MA2_LINUX: XAudio2 over SDL3 (platform/linux/win32_host_audio.c) */
 
 #define COBJMACROS
 #include <windows.h>
@@ -76,6 +76,7 @@ static int                     g_xa2_hook_fail_done, g_xa2_hook_init_logged;
 static int  xa2_open(void);
 static void xa2_teardown(int close_event);
 
+#if defined(_WIN32)
 /* 1.1.6: one line per (re)open describing the default output endpoint's shared-mode mix format and
  * its form factor (speakers, headphones, headset, HDMI/display, ...). A Bluetooth headset in
  * hands-free mode shows as a 8000/16000 Hz mono mix. No device name, no device ID (privacy).
@@ -163,6 +164,11 @@ static void xa2_log_levels_ex(int force)
             dev_pct == 0  ? " (the output device volume is 0: no sound will be heard)" :
             app_pct == 0  ? " (the game's volume in the Windows volume mixer is 0: no sound will be heard)" : "");
 }
+#else
+/* Linux: no Windows endpoint or volume mixer to describe; SDL3 names its audio driver when it starts. */
+static void xa2_log_endpoint(void) {}
+static void xa2_log_levels_ex(int force) { (void)force; }
+#endif
 void xa2_log_levels(void)
 {
     if (g_xa2_initialized) xa2_log_levels_ex(0);
