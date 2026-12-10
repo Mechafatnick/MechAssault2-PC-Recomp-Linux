@@ -40,6 +40,39 @@ The translated game code is exactly what the toolkit writes on Windows: the game
 by line, so the lifter is not touched. It compiles with GCC or Clang with `-fno-strict-aliasing -fwrapv
 -fno-delete-null-pointer-checks`.
 
+## Installing from your disc
+
+The installer runs on Linux as it is (`kit/installer/install.py`, Python 3.10 or newer) and does what it does on Windows:
+it checks your disc image, translates the game program, applies the PC fixes and builds the game, here with the system's
+GCC or Clang, CMake and Ninja.
+
+```sh
+python3 kit/installer/install.py --xiso "MechAssault 2.iso" --dest ~/Games/"MechAssault 2 Expanded" --shortcuts start,desktop
+```
+
+It needs the build programs and the development packages of SDL3 and FFmpeg. What is missing is named in one install
+command for your distribution; on Ubuntu or Debian:
+
+```sh
+sudo apt install cmake ninja-build g++ pkg-config git meson glslang-tools bison flex python3-venv \
+     libsdl3-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libvulkan1
+```
+
+Three libraries are fetched at pinned commits and built once for your user (`kit/installer/data/linux-deps.json`,
+`~/.cache/MechAssault2/deps`, a few minutes the first time): DXVK native with its SDL3 window system, Wine's
+`libs/vkd3d` (the HLSL compiler behind `D3DCompile`), and capstone 5.0.7 for the toolkit.
+
+The install folder holds `MechAssault2` (the game), `lib/` (DXVK, found through the game's `$ORIGIN/lib`), `game_files`,
+`pc_assets`, the licences and the defaults. Settings, saves and logs are in `~/.local/share/MechAssault2` (the game's
+`%LOCALAPPDATA%\MechAssault2`). `--shortcuts start,desktop` adds a menu entry and a desktop launcher.
+
+The toolkit writes the generated code in text mode, CRLF on Windows; on Linux the installer writes the same CRLF text
+before the patch set is applied, so every file is checked against the same SHA-256 as on Windows.
+
+Not yet on native Linux: the enhanced textures and videos, shaders built ahead of time, the installer window, the
+scenario editor, self-update and the report helper. `MA2_DXVK_DIR` and `MA2_WINE_DIR` use builds of your own;
+`MA2_DEPS_DIR` moves the cache.
+
 ## Checking
 
 `tools/linux_check.py` compiles every unit on Linux and compares the failures with `tools/linux_baseline.json`. It
@@ -47,8 +80,8 @@ needs DXVK's headers: `-DMA2_DXVK_INCLUDE=<dxvk>/include/native`.
 
 ## Status
 
-- [ ] The runtime and game layer compile (`linux_check.py`)
-- [ ] The game links and runs from a disc
-- [ ] The installer builds the game natively
+- [x] The runtime and game layer compile (`linux_check.py`)
+- [ ] The game links and runs from a disc (links with the generated code; first runs on hardware pending)
+- [x] The installer builds the game natively (`install.py` on Linux, `linux_host.py`)
 - [ ] The installer's interface
 - [ ] The scenario editor

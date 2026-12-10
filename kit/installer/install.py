@@ -59,6 +59,7 @@ import upscaler_fetch                             # noqa: E402  (the Vulkan text
 import download as dl                             # noqa: E402  (every download: resume, retries, causes named, per-user cache)
 import selfupdate                                 # noqa: E402  (1.1.7: Update to the newest version without visiting GitHub)
 import wine_host                                  # noqa: E402  (1.2.1: Linux through Wine/Proton: the LLVM toolchain, host facts)
+import linux_host                                 # noqa: E402  (native Linux: the Linux build and install; nothing on Windows)
 os.environ.setdefault('MA2_INSTALLER_DIR', str(HERE))       # the Enhancer's setup scripts use the same download helper
 RELEASE = json.loads((HERE / 'data' / 'release.json').read_text(encoding='utf-8'))
 VERSION = RELEASE.get('date', 'dev')              # the release date string (KITSRC/VERSION line 2); install_relation compares it
@@ -4115,6 +4116,10 @@ def run_launcher(a, textures):
     report.finish('Ready to play')
     return 0
 
+GAME_EXE = 'MechAssault 2.exe'
+if linux_host.NATIVE:                             # native Linux (docs/linux-native.md): the Linux toolchain, libraries and install
+    Installer = linux_host.adapt(sys.modules[__name__])
+
 def main():
     ap = argparse.ArgumentParser(prog='"MechAssault 2 Expanded Installer.exe"', description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4216,7 +4221,7 @@ def main():
         print('\nINSTALL STOPPED: unexpected error (above). Running the installer again resumes. The log is %s' % inst.session_log,
               file=sys.stderr); sys.exit(1)
     if not inst.until:
-        print('\nMechAssault 2 is installed in %s. Run "MechAssault 2.exe".' % inst.dest)
+        print('\nMechAssault 2 is installed in %s. Run "%s".' % (inst.dest, GAME_EXE))
     for note in inst.notes: print('Note: %s' % note)
 
 if __name__ == '__main__':

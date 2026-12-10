@@ -155,6 +155,20 @@ target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
 if(NOT WIN32)
     # Linux: the system's FFmpeg (runtime/src/platform/linux/linux.cmake found it).
     target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::MA2_FFMPEG)
+    # DXVK's libraries go in lib/ beside the game (the installer puts them there; the build tree gets a copy, so the
+    # game runs from it too). The game finds them there wherever the folder is moved.
+    set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN/lib")
+    get_target_property(ma2_dxvk_d3d11 PkgConfig::MA2_DXVK_D3D11 INTERFACE_LINK_LIBRARIES)
+    get_target_property(ma2_dxvk_dxgi PkgConfig::MA2_DXVK_DXGI INTERFACE_LINK_LIBRARIES)
+    foreach(lib ${ma2_dxvk_d3d11} ${ma2_dxvk_dxgi})
+        # Under the name the game asks for, the soname (libdxvk_d3d11.so.0), not the link name (libdxvk_d3d11.so).
+        get_filename_component(real "${lib}" REALPATH)
+        get_filename_component(name "${real}" NAME)
+        string(REGEX REPLACE "^(.*\\.so\\.[0-9]+).*$" "\\1" soname "${name}")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/lib"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${real}" "$<TARGET_FILE_DIR:${PROJECT_NAME}>/lib/${soname}")
+    endforeach()
 else()
 set(FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ffmpeg-9.0.2-full_build-shared")
 set_source_files_properties(src/bink_native.c PROPERTIES INCLUDE_DIRECTORIES "${FFMPEG_DIR}/include")

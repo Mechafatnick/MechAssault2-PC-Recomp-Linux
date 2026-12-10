@@ -130,8 +130,8 @@ static const char *linux_library(const char *name)
 {
     static const struct { const char *dll, *so; } map[] = {
         { "SDL3.dll", "libSDL3.so.0" },
-        { "dxgi.dll", "libdxvk_dxgi.so" },
-        { "d3d11.dll", "libdxvk_d3d11.so" },
+        { "dxgi.dll", "libdxvk_dxgi.so.0" },      /* the sonames: lib/ beside the game holds those */
+        { "d3d11.dll", "libdxvk_d3d11.so.0" },
     };
     const char *base = name, *s;
     size_t i, n = strlen(name);
@@ -846,6 +846,29 @@ static int known_folder(const GUID *id, char *out, size_t size)
     else if (!memcmp(id, &FOLDERID_Profile, sizeof *id)) snprintf(out, size, "%s", home_dir());
     else return 0;
     return 1;
+}
+
+/* The Windows code reads %LOCALAPPDATA%, %APPDATA%, %USERPROFILE% and %TEMP% straight from the environment (settings,
+ * saves, logs, crash folders). Each one that is not set gets the XDG folder Windows' folder stands for, in the Windows
+ * form the code appends "\MechAssault2" to; w32_path_resolve takes it back. Set before main(), so every thread sees it. */
+__attribute__((constructor)) static void windows_environment(void)
+{
+    static const struct { const char *name, *xdg, *fallback; } vars[] = {
+        { "LOCALAPPDATA", "XDG_DATA_HOME", ".local/share" },
+        { "APPDATA", "XDG_CONFIG_HOME", ".config" },
+    };
+    char p[PATH_MAX], w[PATH_MAX];
+    for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
+        if (getenv(vars[i].name)) continue;
+        xdg_base(vars[i].xdg, vars[i].fallback, p, sizeof p);
+        if (w32_path_to_windows(p, w, sizeof w)) setenv(vars[i].name, w, 0);
+    }
+    if (!getenv("USERPROFILE") && w32_path_to_windows(home_dir(), w, sizeof w)) setenv("USERPROFILE", w, 0);
+    setenv("DXVK_WSI_DRIVER", "SDL3", 0);          /* (DXVK reads it at its first call, before any window exists) */
+    if (!getenv("TEMP") || !getenv("TMP")) {
+        const char *t = getenv("TMPDIR");
+        if (w32_path_to_windows(t && t[0] == '/' ? t : "/tmp", w, sizeof w)) { setenv("TEMP", w, 0); setenv("TMP", w, 0); }
+    }
 }
 
 static void make_dirs(const char *path)

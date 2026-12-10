@@ -167,7 +167,7 @@ def check_inside(a, repo):
     if build.exists():
         shutil.rmtree(build)
     cfg = run(['cmake', '-G', 'Ninja', '-S', str(src / 'tools' / 'linux'), '-B', str(build),
-               '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DMA2_LIFTED_TUS=' + ';'.join(tus)], timeout=600)
+               '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DMA2_LIFTED_TUS=' + ';'.join(tus)] + dxvk_include(), timeout=600)
     if cfg.returncode:
         print(cfg.stdout + cfg.stderr)
         raise SystemExit('linux_check: cmake configure failed')
@@ -331,6 +331,16 @@ def report(res, inc_all, inc):
         if u['status'] == 'failed':
             print('  %5d  %s%s' % (u['errors'], u['unit'], ('  ' + u['note']) if u.get('note') else ''))
     print('Windows-header includes: %d files under kit/source, %d outside the allowed places' % (len(inc_all), len(inc)))
+
+
+def dxvk_include():
+    """-DMA2_DXVK_INCLUDE: %MA2_DXVK_INCLUDE%, else the DXVK the Linux installer built for this user (linux_host.py)."""
+    inc = os.environ.get('MA2_DXVK_INCLUDE', '')
+    if not inc:
+        cache = Path(os.environ.get('MA2_DEPS_DIR') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'MechAssault2' / 'deps')
+        found = sorted(cache.glob('dxvk-*/include/dxvk'))
+        inc = str(found[-1]) if found else ''
+    return ['-DMA2_DXVK_INCLUDE=' + inc] if inc else []
 
 
 def main(argv=None):
