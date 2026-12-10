@@ -84,7 +84,7 @@ add_library(ma2se_resources OBJECT ${CMAKE_BINARY_DIR}/ma2se_resources.c)    # (
 target_link_libraries(ma2se_resources PRIVATE platform)
 add_executable(ma2_scenario_editor ${MA2SE_APP} $<TARGET_OBJECTS:ma2se_resources>)
 target_include_directories(ma2_scenario_editor PRIVATE src/app ${MA2_DXMATH_DIR})
-target_compile_options(ma2_scenario_editor PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/app/tooltip_wrap.h")
+target_compile_options(ma2_scenario_editor PRIVATE "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/app/tooltip_wrap.h\"")
 target_link_libraries(ma2_scenario_editor PRIVATE ma2core ma2models ma2se_imgui ma2_wwinmain d3d11 dxgi d3dcompiler)
 # DXVK beside the game: the editor sits in the install folder too, so lib/ is the same folder.
 set_target_properties(ma2_scenario_editor PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN/lib"

@@ -34,7 +34,7 @@ target_include_directories(ma2_vkd3d_shader BEFORE
             ${MA2_DXVK_INCLUDE}
     PUBLIC ${V}/include)
 target_compile_definitions(ma2_vkd3d_shader PRIVATE _GNU_SOURCE LIBVKD3D_SHADER_SOURCE VKD3D_NO_WIN32_TYPES)
-target_compile_options(ma2_vkd3d_shader PRIVATE -O2 -w -fvisibility=hidden -include ${CMAKE_CURRENT_SOURCE_DIR}/config.h)
+target_compile_options(ma2_vkd3d_shader PRIVATE -O2 -w -fvisibility=hidden "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/config.h\"")
 find_package(Threads REQUIRED)
 target_link_libraries(ma2_vkd3d_shader PUBLIC Threads::Threads m ${CMAKE_DL_LIBS})
 

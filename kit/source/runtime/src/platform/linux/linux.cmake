@@ -33,7 +33,7 @@ pkg_check_modules(MA2_FFMPEG REQUIRED IMPORTED_TARGET GLOBAL libavcodec libavfor
 
 add_library(ma2_win32_linux INTERFACE)
 target_compile_options(ma2_win32_linux INTERFACE
-    "SHELL:-include ${MA2_LINUX_DIR}/msvc_compat.h"
+    "SHELL:-include \"${MA2_LINUX_DIR}/msvc_compat.h\""    # (quoted: an install folder may have spaces)
     # MSVC merges C tentative definitions across units (generated chunks share some); GCC and Clang need -fcommon.
     $<$<COMPILE_LANGUAGE:C>:-fcommon>
     # The generated code reads guest memory through casts of every width, as MSVC allows.

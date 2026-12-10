@@ -41,7 +41,7 @@ endif()
 # The Linux platform layer (kit/source/runtime/src/platform/linux): <windows.h> and the other Windows headers the
 # sources include, and msvc_compat.h, MSVC's language extensions, ahead of every unit as in the game's Linux build.
 include_directories(BEFORE "${MA2_KIT_SOURCE}/runtime/src/platform/linux/include")
-add_compile_options("SHELL:-include ${MA2_KIT_SOURCE}/runtime/src/platform/linux/msvc_compat.h")
+add_compile_options("SHELL:-include \"${MA2_KIT_SOURCE}/runtime/src/platform/linux/msvc_compat.h\"")
 # Direct3D 11 is DXVK's native build: its headers, and its Win32 types in the units that use it (MA2_HOST_DXVK_TYPES).
 set(MA2_DXVK_INCLUDE "" CACHE PATH "DXVK's include/native folder (directx, windows, wsi)")
 if(NOT MA2_DXVK_INCLUDE)
