@@ -2622,7 +2622,11 @@ static int editor_exe(wchar_t *out, size_t cap)
     wchar_t *slash = wcsrchr(self, L'\\');
     if (!slash) return 0;
     *slash = 0;
+#if defined(MA2_LINUX)
+    swprintf(out, cap, L"%ls\\MA2ScenarioEditor", self);    /* the native Linux editor (editor/CMakeLists.txt) */
+#else
     swprintf(out, cap, L"%ls\\MA2 Scenario Editor.exe", self);
+#endif
     return GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES;
 }
 static int game_hidden(void)

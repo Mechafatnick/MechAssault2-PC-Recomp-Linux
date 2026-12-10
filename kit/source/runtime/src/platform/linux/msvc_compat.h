@@ -482,9 +482,12 @@ extern "C" {
 ma2_seh_frame *ma2_seh_push(ma2_seh_frame *f);
 void ma2_seh_pop(ma2_seh_frame *f);
 unsigned ma2_seh_code(void);
+/* fn(arg) inside a guarded block: its result, or on_fault when it faults (for C++, where __try is libstdc++'s). */
+int ma2_seh_call(int (*fn)(void *), void *arg, int on_fault);
 #ifdef __cplusplus
 }
 #endif
+#ifndef __cplusplus      /* C++: __try and __catch are libstdc++'s own macros (try, catch); C++ code calls ma2_seh_call */
 #define __try \
     for (ma2_seh_frame ma2_seh_f_ __attribute__((cleanup(ma2_seh_pop))) = { .once = 1 }; ma2_seh_f_.once; \
          ma2_seh_f_.once = 0) \
@@ -492,6 +495,7 @@ unsigned ma2_seh_code(void);
 #define __except(filter) else if ((filter) || 1)
 #define GetExceptionCode() ma2_seh_code()
 #define _exception_code()  ma2_seh_code()
+#endif
 
 #ifndef __cplusplus
 /* MSVC's <stdlib.h> defines these for C (NOMINMAX only affects <windows.h>'s). */

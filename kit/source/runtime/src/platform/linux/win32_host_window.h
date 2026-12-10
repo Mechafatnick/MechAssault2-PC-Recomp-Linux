@@ -412,6 +412,10 @@ BOOL    EnumDisplaySettingsW(LPCWSTR device, DWORD mode, DEVMODEW *dm);
 #define SM_CYVIRTUALSCREEN 79
 #define SM_SWAPBUTTON 23
 #define SM_REMOTESESSION 0x1000
+#define SM_CXICON 11
+#define SM_CYICON 12
+#define SM_CXSMICON 49
+#define SM_CYSMICON 50
 int     GetSystemMetrics(int index);
 int     GetSystemMetricsForDpi(int index, UINT dpi);
 typedef void *DPI_AWARENESS_CONTEXT;
@@ -778,6 +782,86 @@ WORD    GetUserDefaultUILanguage(void);
 typedef LPSTR LPTSTR;
 typedef LPCSTR LPCTSTR;
 #endif
+
+/* ---- The rest of what the Scenario Editor uses (editor/CMakeLists.txt) ---------------------------------------- */
+#define CS_CLASSDC 0x0040
+#define CreateWindowW(cls, title, style, x, y, w, h, parent, menu, inst, param) \
+    CreateWindowExW(0, cls, title, style, x, y, w, h, parent, menu, inst, param)
+#define WM_QUERYENDSESSION 0x0011
+#define WM_ENDSESSION 0x0016
+#define WM_SETICON 0x0080
+#define WM_DROPFILES 0x0233
+#define ICON_SMALL 0
+#define ICON_BIG 1
+#define GCLP_HCURSOR (-12)
+#define GCLP_HICON (-14)
+#define GCLP_HICONSM (-34)
+#define GCL_STYLE (-26)
+ULONG_PTR GetClassLongPtrW(HWND w, int index);
+#define GetClassLongPtr GetClassLongPtrW
+#define IMAGE_BITMAP 0
+#define IMAGE_ICON 1
+#define IMAGE_CURSOR 2
+#define LR_DEFAULTCOLOR 0x0000
+#define LR_LOADFROMFILE 0x0010
+#define LR_DEFAULTSIZE 0x0040
+#define LR_SHARED 0x8000
+HANDLE  LoadImageW(HINSTANCE inst, LPCWSTR name, UINT type, int cx, int cy, UINT flags);
+#define GW_HWNDNEXT 2
+#define GW_HWNDPREV 3
+#define GW_OWNER 4
+#define GW_CHILD 5
+HWND    GetWindow(HWND w, UINT cmd);
+typedef struct { UINT cbSize; HWND hwnd; DWORD dwFlags; UINT uCount; DWORD dwTimeout; } FLASHWINFO, *PFLASHWINFO;
+#define FLASHW_STOP 0
+#define FLASHW_CAPTION 1
+#define FLASHW_TRAY 2
+#define FLASHW_ALL 3
+#define FLASHW_TIMER 4
+#define FLASHW_TIMERNOFG 12
+BOOL    FlashWindowEx(PFLASHWINFO info);
+BOOL    ShutdownBlockReasonCreate(HWND w, LPCWSTR reason);
+BOOL    ShutdownBlockReasonDestroy(HWND w);
+/* Files dropped on a window (SDL's drop events): WM_DROPFILES with an HDROP for windows that accept them. */
+typedef struct HDROP__ *HDROP;
+VOID    DragAcceptFiles(HWND w, BOOL accept);
+UINT    DragQueryFileW(HDROP drop, UINT index, LPWSTR out, UINT count);
+VOID    DragFinish(HDROP drop);
+BOOL    DragQueryPoint(HDROP drop, LPPOINT pt);
+/* commdlg */
+typedef UINT_PTR (CALLBACK *LPOFNHOOKPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef struct {
+    DWORD lStructSize; HWND hwndOwner; HINSTANCE hInstance; LPCWSTR lpstrFilter; LPWSTR lpstrCustomFilter; DWORD nMaxCustFilter;
+    DWORD nFilterIndex; LPWSTR lpstrFile; DWORD nMaxFile; LPWSTR lpstrFileTitle; DWORD nMaxFileTitle; LPCWSTR lpstrInitialDir;
+    LPCWSTR lpstrTitle; DWORD Flags; WORD nFileOffset; WORD nFileExtension; LPCWSTR lpstrDefExt; LPARAM lCustData;
+    LPOFNHOOKPROC lpfnHook; LPCWSTR lpTemplateName; void *pvReserved; DWORD dwReserved; DWORD FlagsEx;
+} OPENFILENAMEW, *LPOPENFILENAMEW;
+#define OFN_OVERWRITEPROMPT 0x00000002
+#define OFN_HIDEREADONLY 0x00000004
+#define OFN_NOCHANGEDIR 0x00000008
+#define OFN_PATHMUSTEXIST 0x00000800
+#define OFN_FILEMUSTEXIST 0x00001000
+#define OFN_EXPLORER 0x00080000
+BOOL    GetOpenFileNameW(LPOPENFILENAMEW o);
+BOOL    GetSaveFileNameW(LPOPENFILENAMEW o);
+/* The desktop's file picker (SDL3), modal for the calling thread: kind 0 open, 1 save, 2 folder. 1 and a Windows-form path
+ * in out when one was chosen. */
+int     w32_file_dialog(int kind, HWND owner, LPCWSTR folder, LPCWSTR name, LPCWSTR filter_name, LPCWSTR patterns,
+                        LPWSTR out, DWORD out_count);
+/* winmm's PlaySound: a WAV file or one in memory (SND_MEMORY), through SDL3's audio. */
+#define SND_SYNC 0x0000
+#define SND_ASYNC 0x0001
+#define SND_NODEFAULT 0x0002
+#define SND_MEMORY 0x0004
+#define SND_LOOP 0x0008
+#define SND_NOSTOP 0x0010
+#define SND_PURGE 0x0040
+#define SND_FILENAME 0x00020000
+BOOL    PlaySoundW(LPCWSTR sound, HMODULE mod, DWORD flags);
+BOOL    PlaySoundA(LPCSTR sound, HMODULE mod, DWORD flags);
+/* A program's entry point when it is a Windows program (ma2_wwinmain: main() calls it). */
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show);
+int     wmain(int argc, wchar_t **argv);            /* (ma2_wmain) */
 
 /* ---- This port --------------------------------------------------------------------------------------------- */
 /* The SDL_Window behind an HWND (it is the HWND), or NULL for one that is not a window. */

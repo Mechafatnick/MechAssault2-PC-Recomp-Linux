@@ -394,3 +394,10 @@ BOOL MiniDumpWriteDump(HANDLE process, DWORD pid, HANDLE file, MINIDUMP_TYPE typ
     SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 }
+
+int ma2_seh_call(int (*fn)(void *), void *arg, int on_fault)
+{
+    volatile int r = on_fault;
+    __try { r = fn(arg); } __except (EXCEPTION_EXECUTE_HANDLER) { r = on_fault; }
+    return r;
+}

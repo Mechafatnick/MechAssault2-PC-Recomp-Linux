@@ -30,6 +30,7 @@ NATIVE = sys.platform.startswith('linux')
 HERE = Path(__file__).resolve().parent
 DEPS = json.loads((HERE / 'data' / 'linux-deps.json').read_text(encoding='utf-8'))
 GAME_BIN = 'MechAssault2'                    # the game in the install folder ("MechAssault 2.exe" on Windows)
+EDITOR_BIN = 'MA2ScenarioEditor'             # the Scenario Editor ("MA2 Scenario Editor.exe"; the game looks for this name)
 BUILT_BIN = 'mechassault2_recomp'            # what the build makes (build/mechassault2_recomp)
 DESKTOP_ID = 'mechassault2-expanded'         # <id>.desktop in the applications menu and on the desktop
 ICON = 'mechassault2-expanded.png'           # beside the game: the 256 px picture inside data/app.ico
@@ -257,6 +258,26 @@ def ensure_wine(run, log):
     return d
 
 
+def ensure_directxmath(run, log):
+    """DirectXMath's headers at the pinned commit (the Scenario Editor): the folder holding DirectXMath.h."""
+    spec = DEPS['directxmath']
+    d = cache_dir() / ('directxmath-' + spec['version'])
+    want = {'commit': spec['commit']}
+    if _stamp_ok(d / 'ma2-directxmath.json', want) and (d / 'Inc' / 'DirectXMath.h').is_file():
+        return d / 'Inc'
+    tmp = _fresh(d.with_name(d.name + '.part'))
+    run(['git', 'clone', '--quiet', '--depth', '1', '--branch', spec['version'], spec['url'], tmp],
+        title='fetch DirectXMath %s' % spec['version'])
+    head = _git_head(tmp)
+    if head != spec['commit']:
+        raise DepsError('DirectXMath %s is commit %s, not the expected %s.' % (spec['version'], head or '?', spec['commit']))
+    shutil.rmtree(tmp / '.git', ignore_errors=True)
+    _write_stamp(tmp / 'ma2-directxmath.json', want)
+    _fresh(d)
+    tmp.rename(d)
+    return d / 'Inc'
+
+
 def _capstone_ok(site):
     env = dict(os.environ, PYTHONPATH=str(site))
     r = subprocess.run([sys.executable, '-c', 'import capstone,sys; sys.stdout.write(capstone.__version__)'],
@@ -391,7 +412,7 @@ def adapt(m):
     def manifest_files(dest):
         dest = Path(dest)
         out = _manifest_files(dest)
-        out += [n for n in (GAME_BIN, ICON) if (dest / n).is_file()]
+        out += [n for n in (GAME_BIN, EDITOR_BIN, ICON) if (dest / n).is_file()]
         if (dest / 'lib').is_dir(): out += sorted(p.relative_to(dest).as_posix() for p in (dest / 'lib').rglob('*') if p.is_file())
         return out
     m.manifest_files = manifest_files
@@ -563,6 +584,30 @@ def adapt(m):
                     raise
             if not (build / BUILT_BIN).is_file():
                 raise Stop('The build finished, but the game program it made (%s) is not there.' % (build / BUILT_BIN))
+            self.build_editor(root, jobs)
+
+        def build_editor(self, root, jobs):
+            """The Scenario Editor (editor/CMakeLists.txt), when this kit has its source (a checkout of the repository). Optional:
+            a failure is noted and the game is installed without it."""
+            src = KIT.parent / 'editor'
+            ebuild = root / 'build-editor'
+            self.state.pop('editor_built', None)
+            if not (src / 'CMakeLists.txt').is_file():
+                self.log('  (the Scenario Editor\'s source is not in this kit: the game is installed without the editor)')
+                return
+            try:
+                dxm = ensure_directxmath(self.run_tool, self.log)
+                if ebuild.exists(): shutil.rmtree(ebuild, ignore_errors=True)
+                self.run_tool(['cmake', '-S', src, '-B', ebuild, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+                               '-DMA2_DXVK_DIR=%s' % self.dxvk, '-DMA2_WINE_DIR=%s' % self.wine, '-DMA2_DXMATH_DIR=%s' % dxm],
+                              cwd=root, title='CMake: the Scenario Editor')
+                self.run_tool(['ninja', '-C', ebuild, '-j', str(jobs), 'ma2_scenario_editor'], cwd=root, title='Ninja: the Scenario Editor')
+                if (ebuild / EDITOR_BIN).is_file(): self.state['editor_built'] = True
+            except (Stop, DepsError) as e:
+                if isinstance(e, Stop) and e.kind == 'cancelled': raise
+                msg = 'The Scenario Editor was not built (%s); the game is installed without it.' % str(e)[:300]
+                self.log('  NOTE: ' + msg); self.notes.append(msg)
+            self.save()
 
         def install(self):
             build = self.work / 'build'
@@ -600,6 +645,10 @@ def adapt(m):
                 if (Path(self.wine) / rel).is_file(): shutil.copy2(Path(self.wine) / rel, licences / name)
             self.install_docs()
             self.install_defaults_ini()
+            ed = self.work / 'build-editor' / EDITOR_BIN
+            if ed.is_file():
+                self.place(ed, self.dest / EDITOR_BIN); os.chmod(self.dest / EDITOR_BIN, 0o755)
+                self.log('  %s (the Scenario Editor)' % EDITOR_BIN)
             png = icon_png(HERE / 'data' / 'app.ico')
             if png: (self.dest / ICON).write_bytes(png)
             if self.unchanged: self.log('  %d file(s) were already up to date and were left as they are' % self.unchanged)
@@ -619,7 +668,15 @@ def adapt(m):
                     made.append(str(f))
                 except OSError as e:
                     self.log('  (the %s entry was not made: %s)' % ('menu' if where == 'start' else 'desktop', e))
-            if 'editor' in want: self.log('  (the Scenario Editor has no native Linux build yet)')
+            if 'editor' in want and (self.dest / EDITOR_BIN).is_file():
+                editor = desktop_entry('MA2 Scenario Editor', self.dest / EDITOR_BIN, self.dest, self.dest / ICON,
+                                       'MechAssault 2 Scenario Editor')
+                try:
+                    base = known_folder('start'); base.mkdir(parents=True, exist_ok=True)
+                    f = base / (DESKTOP_ID + '-editor.desktop')
+                    m.write_whole(f, editor); os.chmod(f, 0o755); made.append(str(f))
+                except OSError as e:
+                    self.log('  (the editor\'s menu entry was not made: %s)' % e)
             for f in made: self.log('  shortcut: %s' % home_redact(f))
             self.state['shortcuts'] = made; self.save()
 

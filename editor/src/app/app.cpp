@@ -400,7 +400,7 @@ void App::offer_recovery() {
     for (fs::directory_iterator it(autosave_dir(), ec), end; !ec && it != end; it.increment(ec)) {
         const fs::path& p = it->path();
         if (!iequals(path_utf8(p.extension()), ".ma2map")) continue;
-        std::wstring stem = p.stem().native();
+        std::wstring stem = p.stem().wstring();
         if (stem != L"Recovery" && stem.rfind(L"Recovery-", 0) != 0) continue;
         if (stem == own_slot() || slot_owner_alive(stem)) continue;
         std::error_code e2;
@@ -535,7 +535,7 @@ static std::wstring file_dialog(HWND owner, bool save, const fs::path& folder, c
     d->GetOptions(&opts);
     d->SetOptions(opts | FOS_FORCEFILESYSTEM | (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
     IShellItem* si = nullptr;
-    if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&si)))) {
+    if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.wstring().c_str(), nullptr, IID_PPV_ARGS(&si)))) {
         d->SetFolder(si);
         si->Release();
     }
@@ -561,7 +561,7 @@ std::wstring pick_folder(HWND owner, const fs::path& start) {
     d->GetOptions(&opts);
     d->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     IShellItem* si = nullptr;
-    if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(&si)))) {
+    if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(start.wstring().c_str(), nullptr, IID_PPV_ARGS(&si)))) {
         d->SetFolder(si);
         si->Release();
     }
@@ -635,7 +635,7 @@ std::string App::name_clash(const std::string& name, const fs::path& self, bool 
     std::error_code ec;
     for (fs::directory_iterator it(settings_.scenarios(), ec), end; !ec && it != end; it.increment(ec)) {
         const fs::path& f = it->path();
-        std::wstring ext = f.extension().native();
+        std::wstring ext = f.extension().wstring();
         for (auto& c : ext) c = wchar_t(towlower(c));
         if (ext != L".ma2map") continue;
         std::error_code e2;
@@ -726,7 +726,7 @@ void App::offer_update_old_scenarios(bool from_menu) {
     std::vector<fs::path> old;
     std::error_code ec;
     for (fs::directory_iterator it(settings_.scenarios(), ec), end; !ec && it != end; it.increment(ec)) {
-        std::wstring ext = it->path().extension().native();
+        std::wstring ext = it->path().extension().wstring();
         for (auto& c : ext) c = wchar_t(towlower(c));
         if (ext != L".ma2map") continue;
         const ScenarioHead* h = head_of(it->path());
@@ -813,7 +813,7 @@ void App::write_saved_list(const fs::path& list) const {
     fs::create_directories(list.parent_path(), ec);
     fs::path tmp = list;
     tmp += L".tmp";
-    if (write_file(tmp, t.data(), t.size())) MoveFileExW(tmp.c_str(), list.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (write_file(tmp, t.data(), t.size())) MoveFileExW(tmp.wstring().c_str(), list.wstring().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 void App::open_path(const fs::path& p) {
@@ -838,7 +838,7 @@ void App::open_path(const fs::path& p) {
     if (s->id) {
         std::error_code ec;
         for (fs::directory_iterator it(settings_.scenarios(), ec), end; !ec && it != end && copy_of.empty(); it.increment(ec)) {
-            std::wstring ext = it->path().extension().native();
+            std::wstring ext = it->path().extension().wstring();
             for (auto& c : ext) c = wchar_t(towlower(c));
             std::error_code e2;
             if (ext != L".ma2map" || fs::equivalent(it->path(), p, e2)) continue;
@@ -2060,21 +2060,21 @@ void App::cmd_save(bool save_as) {
         if (f.empty() && automation_dialogs().active) {
             fs::path p = settings_.scenarios() / widen(base + ".ma2map");
             for (int n = 2; fs::exists(p, ec) && n < 1000; n++) p = settings_.scenarios() / widen(base + " (" + std::to_string(n) + ").ma2map");
-            f = p.native();
+            f = p.wstring();
             auto_path = true;
         }
         if (f.empty()) { status_ = "Not saved: no file name was chosen (File > Save as... tries again)."; status_time_ = 6; return; }
         target = f;
         // The game only lists scenarios in the scenario folder (not in its subfolders).
         if (!fs::equivalent(target.parent_path(), settings_.scenarios(), ec)) {
-            std::wstring q = L"The game only lists scenarios saved in the scenario folder:\n" + settings_.scenarios().native() +
+            std::wstring q = L"The game only lists scenarios saved in the scenario folder:\n" + settings_.scenarios().wstring() +
                              L"\n\nSave it there instead? (No saves it where you chose; the game will not show it.)";
             int r = ask_box(hwnd_, q.c_str(), L"MA2 Scenario Editor", MB_YESNOCANCEL | MB_ICONWARNING);
             if (r == IDCANCEL) { status_ = "Not saved."; status_time_ = 5; return; }
             if (r == IDYES) {
                 target = settings_.scenarios() / target.filename();
                 if (fs::exists(target, ec) &&
-                    ask_box(hwnd_, (L"Replace the existing " + target.filename().native() + L"?").c_str(), L"MA2 Scenario Editor",
+                    ask_box(hwnd_, (L"Replace the existing " + target.filename().wstring() + L"?").c_str(), L"MA2 Scenario Editor",
                                 MB_YESNO | MB_ICONQUESTION) != IDYES) {
                     status_ = "Not saved: the existing file was kept.";
                     status_time_ = 5;
@@ -2262,10 +2262,14 @@ void App::cmd_test() {
         quit_ = true;
         return;
     }
+#if defined(MA2_LINUX)
+    fs::path exe = gd_.install() / L"MechAssault2";  // the native Linux game (kit/installer/linux_host.py)
+#else
     fs::path exe = gd_.install() / L"MechAssault 2.exe";
+#endif
     std::error_code ec;
     if (!fs::exists(exe, ec)) { message("Test", "MechAssault 2.exe was not found in " + path_utf8(gd_.install()) + ".\nSet the game folder in File > Settings > General."); return; }
-    std::wstring cmd = L"\"" + exe.native() + L"\" --scenario \"" + doc_->file.native() + L"\"";
+    std::wstring cmd = L"\"" + exe.wstring() + L"\" --scenario \"" + doc_->file.wstring() + L"\"";
     std::string mode, mode_label;
     if (doc_->multiplayer && !doc_->types.empty()) {
         mode = doc_->types[size_t(std::clamp(test_mode_, 0, int(doc_->types.size()) - 1))];
@@ -2281,7 +2285,7 @@ void App::cmd_test() {
         // Automation: Check, save and the command line above ran as usual, but a test run never opens a game (not even a hidden
         // one). The command line and working folder are kept for `state` (test_command / test_dir / test_launch_skipped).
         test_command_ = cmd;
-        test_dir_ = gd_.install().native();
+        test_dir_ = gd_.install().wstring();
         test_launch_skipped_ = true;
         ns_tested_ = true;
         status_ = "Test: the game was not started (automation run). The command line is in the state reply (test_command).";
@@ -2290,7 +2294,7 @@ void App::cmd_test() {
     }
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
-    std::wstring dir = gd_.install().native();
+    std::wstring dir = gd_.install().wstring();
     // A hidden (automation) editor starts the game hidden and silent too, like the MCP game tools:
     // nothing may appear on the user's screen. The child inherits these two variables.
     if (background) {
@@ -2303,7 +2307,7 @@ void App::cmd_test() {
     // single-instance lock (which has no effect when RECOMP_SAVE_DIR is set) does not turn Test away while the game is open.
     fs::path test_saves = Settings::local_dir() / L"TestSaves";
     fs::create_directories(test_saves, ec);
-    SetEnvironmentVariableW(L"RECOMP_SAVE_DIR", test_saves.c_str());
+    SetEnvironmentVariableW(L"RECOMP_SAVE_DIR", test_saves.wstring().c_str());
     BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi);
     SetEnvironmentVariableW(L"RECOMP_SAVE_DIR", nullptr);
     if (background) {
@@ -5129,7 +5133,7 @@ void App::ui_menu() {
             std::error_code ec;
             fs::create_directories(settings_.scenarios(), ec);
             if (background) message("Open folder", "Scenario folder: " + path_utf8(settings_.scenarios()));  // hidden editor: no Explorer window
-            else ShellExecuteW(hwnd_, L"open", settings_.scenarios().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            else ShellExecuteW(hwnd_, L"open", settings_.scenarios().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
         if (ImGui::MenuItem("Update old scenarios...", nullptr, false, io_ != nullptr)) offer_update_old_scenarios(true);
         if (!io_) why(no_game);
@@ -6113,7 +6117,7 @@ void App::open_user_guide() {
         return;
     }
     if (background) { message("User guide", "User guide: " + path_utf8(guide)); return; }  // hidden editor: no Notepad window
-    ShellExecuteW(hwnd_, L"open", guide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(hwnd_, L"open", guide.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 // Help > About...: version, what this is, the licence line, and where the files live (with Copy buttons for a bug report).
@@ -6158,7 +6162,7 @@ void App::ui_about() {
             std::error_code ec;
             fs::create_directories(logs, ec);
             if (background) message("Open folder", "Logs folder: " + path_utf8(logs));
-            else ShellExecuteW(hwnd_, L"open", logs.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            else ShellExecuteW(hwnd_, L"open", logs.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
         ImGui::SetItemTooltip("Crash reports and recovery notes go here.");
     }

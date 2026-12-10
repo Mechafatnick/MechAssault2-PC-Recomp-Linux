@@ -33,7 +33,7 @@ uint32_t crc_acc(const void* data, size_t size, uint32_t acc) {
 
 bool read_file(const fs::path& path, Bytes& out, std::string* err) {
     out.clear();
-    FILE* f = _wfopen(path.c_str(), L"rb");
+    FILE* f = _wfopen(path.wstring().c_str(), L"rb");
     if (!f) { if (err) *err = "cannot open " + path_utf8(path); return false; }
     _fseeki64(f, 0, SEEK_END);
     long long n = _ftelli64(f);
@@ -51,7 +51,7 @@ bool write_file(const fs::path& path, const void* data, size_t size, std::string
     if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
     fs::path tmp = path;
     tmp += L".part";
-    FILE* f = _wfopen(tmp.c_str(), L"wb");
+    FILE* f = _wfopen(tmp.wstring().c_str(), L"wb");
     if (!f) { if (err) *err = "cannot create " + path_utf8(tmp); return false; }
     bool ok = size == 0 || fwrite(data, 1, size, f) == size;
     // The data must reach the disk before the rename (MOVEFILE_WRITE_THROUGH covers only the rename): a power cut just
@@ -62,7 +62,7 @@ bool write_file(const fs::path& path, const void* data, size_t size, std::string
     // OneDrive (Documents is often synced) and antivirus hold the target briefly: retry before giving up.
     BOOL moved = FALSE;
     for (int k = 0; k < 5 && !moved; k++) {
-        moved = MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        moved = MoveFileExW(tmp.wstring().c_str(), path.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
         if (!moved && k < 4) Sleep(100);
     }
     if (!moved) {
@@ -134,7 +134,7 @@ std::string narrow(std::wstring_view w) {
     return s;
 }
 
-std::string path_utf8(const fs::path& p) { return narrow(p.native()); }
+std::string path_utf8(const fs::path& p) { return narrow(p.wstring()); }
 
 static std::wstring lower_w(std::wstring_view s) {
     std::wstring r(s);
@@ -212,7 +212,11 @@ bool job_call_cpp(TimeoutJob* j) {
     try { return j->fn(); } catch (...) { return false; }
 }
 bool job_call_seh(TimeoutJob* j) {  // no C++ objects here: __try cannot be mixed with unwinding
+#if defined(MA2_LINUX)   // (Linux: __try is libstdc++'s; the platform layer guards the call)
+    return ma2_seh_call([](void* p) { return int(job_call_cpp(static_cast<TimeoutJob*>(p))); }, j, 0) != 0;
+#else
     __try { return job_call_cpp(j); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+#endif
 }
 DWORD WINAPI job_thread(LPVOID p) {
     TimeoutJob* j = static_cast<TimeoutJob*>(p);

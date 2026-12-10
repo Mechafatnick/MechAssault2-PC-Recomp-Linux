@@ -28,7 +28,7 @@ void MgfReader::close() {
 bool MgfReader::open(const fs::path& path, std::string* err) {
     close();
     path_ = path;
-    f_ = _wfopen(path.c_str(), L"rb");
+    f_ = _wfopen(path.wstring().c_str(), L"rb");
     if (!f_) { if (err) *err = "cannot open " + path_utf8(path); return false; }
     auto fail = [&](const std::string& why) {
         if (err) *err = why + ": " + path_utf8(path);

@@ -16,6 +16,13 @@
   "paths": ["libs/vkd3d", "include/wine"],
   "licence": "LGPL-2.1-or-later"
  },
+ "directxmath": {
+  "_about": "Header only; the Scenario Editor's vector maths (DirectXMath.h, Inc/).",
+  "version": "apr2025",
+  "commit": "56206b1916646b29b37e1eac56e96e2008d6c71f",
+  "url": "https://github.com/microsoft/DirectXMath.git",
+  "licence": "MIT"
+ },
  "capstone": {
   "_about": "The toolkit's disassembler: the same version as the Windows installer (tools/deps.lock.json), from PyPI's Linux wheel.",
   "pip": "capstone==5.0.7",

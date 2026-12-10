@@ -600,3 +600,73 @@ HRESULT XAudio2Create(IXAudio2 **out, UINT32 flags, UINT32 processor)
     *out = &e->iface;
     return S_OK;
 }
+
+/* ---- winmm's PlaySound ---------------------------------------------------------------------------------------- */
+/* One sound at a time, as PlaySound plays it: a WAV in memory (SND_MEMORY) or a file; NULL (or SND_PURGE) stops it.
+ * Without SND_ASYNC the call returns when the sound has played. */
+static pthread_mutex_t s_ps_lock = PTHREAD_MUTEX_INITIALIZER;
+static SDL_AudioStream *s_ps_stream;
+
+static void ps_stop(void)    /* s_ps_lock held */
+{
+    if (s_ps_stream) { SDL_DestroyAudioStream(s_ps_stream); s_ps_stream = NULL; }
+}
+
+static BOOL play_sound(const void *mem, const char *file, DWORD flags)
+{
+    SDL_AudioSpec spec;
+    Uint8 *buf = NULL;
+    Uint32 len = 0;
+    SDL_IOStream *io;
+    BOOL ok = FALSE;
+    pthread_once(&s_audio_once, audio_init);
+    pthread_mutex_lock(&s_ps_lock);
+    ps_stop();
+    if ((!mem && !file) || (flags & SND_PURGE) || !s_audio_ok) { pthread_mutex_unlock(&s_ps_lock); return mem || file ? FALSE : TRUE; }
+    if (mem) {
+        const BYTE *b = (const BYTE *)mem;
+        Uint32 size = memcmp(b, "RIFF", 4) ? 0 : (Uint32)(b[4] | b[5] << 8 | b[6] << 16 | (Uint32)b[7] << 24) + 8;
+        io = size ? SDL_IOFromConstMem(mem, size) : NULL;
+    } else {
+        io = SDL_IOFromFile(file, "rb");
+    }
+    if (io && SDL_LoadWAV_IO(io, true, &spec, &buf, &len)) {
+        s_ps_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+        if (s_ps_stream && SDL_PutAudioStreamData(s_ps_stream, buf, (int)len)) {
+            SDL_FlushAudioStream(s_ps_stream);
+            SDL_ResumeAudioStreamDevice(s_ps_stream);
+            ok = TRUE;
+        }
+        SDL_free(buf);
+    }
+    if (!ok) ps_stop();
+    pthread_mutex_unlock(&s_ps_lock);
+    if (ok && !(flags & SND_ASYNC)) {
+        for (;;) {
+            int left;
+            pthread_mutex_lock(&s_ps_lock);
+            left = s_ps_stream ? SDL_GetAudioStreamQueued(s_ps_stream) : 0;
+            pthread_mutex_unlock(&s_ps_lock);
+            if (left <= 0) break;
+            SDL_Delay(10);
+        }
+    }
+    return ok;
+}
+
+BOOL PlaySoundA(LPCSTR sound, HMODULE mod, DWORD flags)
+{
+    char path[PATH_MAX];
+    (void)mod;
+    if (!sound || (flags & SND_MEMORY)) return play_sound(sound, NULL, flags);
+    return play_sound(NULL, w32_path_resolve(sound, path, sizeof path) ? path : sound, flags);
+}
+
+BOOL PlaySoundW(LPCWSTR sound, HMODULE mod, DWORD flags)
+{
+    char path[PATH_MAX];
+    if (!sound || (flags & SND_MEMORY)) return play_sound(sound, NULL, flags);
+    if (!w32_path_resolve_w(sound, path, sizeof path)) return FALSE;
+    (void)mod;
+    return play_sound(NULL, path, flags);
+}

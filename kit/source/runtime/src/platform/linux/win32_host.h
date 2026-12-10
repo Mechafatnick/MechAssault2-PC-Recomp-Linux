@@ -28,6 +28,8 @@ char *w32_path_resolve_w(const wchar_t *in, char *out, size_t size);
  * folders...): "/home/<user>/ma2" becomes "Z:\\home\\<user>\\ma2", as under Wine, so code that splits paths at '\\' or
  * looks for a drive works unchanged, and w32_path_resolve takes it straight back. */
 char *w32_path_to_windows(const char *in, char *out, size_t size);
+/* Defined (= 1) by a program that wants Linux paths back instead of Windows' (see win32_host.c). */
+extern const int w32_posix_paths __attribute__((weak));
 size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 
 /* ---- UTF-16 text (the guest's), whatever the host's wchar_t ------------------------------------------------- */
@@ -46,6 +48,7 @@ int w32_Utf16ToMultiByte(UINT cp, DWORD flags, const uint16_t *src, int len, cha
 #define ERROR_PROC_NOT_FOUND          127u
 #define ERROR_NOT_SAME_DEVICE         17u
 #define ERROR_NOT_FOUND               1168u
+#define ERROR_RESOURCE_NAME_NOT_FOUND 1814u
 #define ERROR_NEGATIVE_SEEK           131u
 #define INVALID_SET_FILE_POINTER      ((DWORD)-1)
 #define ERROR_FILENAME_EXCED_RANGE    206u
@@ -506,7 +509,11 @@ BOOL   AvRevertMmThreadCharacteristics(HANDLE h);
 /* SHGetKnownFolderPath: the XDG directories. LocalAppData = $XDG_DATA_HOME, RoamingAppData = $XDG_CONFIG_HOME,
  * Documents = the XDG documents folder, Desktop, Downloads, the home folder. */
 typedef GUID KNOWNFOLDERID;
+#ifdef __cplusplus                       /* as the SDK: a reference in C++, a pointer in C (the same argument) */
+typedef const GUID &REFKNOWNFOLDERID;
+#else
 typedef const GUID *REFKNOWNFOLDERID;
+#endif
 extern const GUID FOLDERID_LocalAppData, FOLDERID_RoamingAppData, FOLDERID_Documents, FOLDERID_Desktop,
     FOLDERID_Downloads, FOLDERID_Profile, FOLDERID_SavedGames, FOLDERID_Programs, FOLDERID_ProgramData,
     FOLDERID_LocalAppDataLow;
@@ -716,15 +723,66 @@ BOOL   SymInitialize(HANDLE process, PCSTR search_path, BOOL invade);
 BOOL   SymCleanup(HANDLE process);
 BOOL   SymFromAddr(HANDLE process, DWORD64 address, PDWORD64 displacement, PSYMBOL_INFO symbol);
 typedef enum _MINIDUMP_TYPE { MiniDumpNormal = 0, MiniDumpWithDataSegs = 1, MiniDumpWithFullMemory = 2,
-                              MiniDumpWithHandleData = 4, MiniDumpWithThreadInfo = 0x1000 } MINIDUMP_TYPE;
+                              MiniDumpWithHandleData = 4, MiniDumpWithIndirectlyReferencedMemory = 0x40,
+                              MiniDumpWithThreadInfo = 0x1000 } MINIDUMP_TYPE;
 typedef struct _MINIDUMP_EXCEPTION_INFORMATION {
     DWORD ThreadId; struct _EXCEPTION_POINTERS *ExceptionPointers; BOOL ClientPointers;
 } MINIDUMP_EXCEPTION_INFORMATION, *PMINIDUMP_EXCEPTION_INFORMATION;
 BOOL   MiniDumpWriteDump(HANDLE process, DWORD pid, HANDLE file, MINIDUMP_TYPE type,
                          PMINIDUMP_EXCEPTION_INFORMATION exception, PVOID user_stream, PVOID callback);
 
+/* ---- The rest of what the Scenario Editor uses (editor/CMakeLists.txt) -------------------------------------- */
+#define SEM_FAILCRITICALERRORS 0x0001
+#define SEM_NOGPFAULTERRORBOX 0x0002
+#define SEM_NOOPENFILEERRORBOX 0x8000
+UINT   SetErrorMode(UINT mode);
+/* A folder whose Fonts\ holds the desktop's nearest faces under Windows' file names (segoeui.ttf, ...), made on first use
+ * from fontconfig (fc-match): code that loads Windows' fonts from there gets Linux's. */
+UINT   GetWindowsDirectoryW(LPWSTR out, UINT size);
+wchar_t *_wgetenv(const wchar_t *name);
+typedef void (*_invalid_parameter_handler)(const wchar_t *, const wchar_t *, const wchar_t *, unsigned, uintptr_t);
+_invalid_parameter_handler _set_invalid_parameter_handler(_invalid_parameter_handler h);
+#define _WRITE_ABORT_MSG 0x1
+#define _CALL_REPORTFAULT 0x2
+unsigned int _set_abort_behavior(unsigned int flags, unsigned int mask);
+/* Named file mappings between processes are not shared on Linux yet (the editor's live session with the game). */
+HANDLE OpenFileMappingW(DWORD access, BOOL inherit, LPCWSTR name);
+typedef struct tagPROCESSENTRY32W {
+    DWORD dwSize, cntUsage, th32ProcessID; ULONG_PTR th32DefaultHeapID; DWORD th32ModuleID, cntThreads, th32ParentProcessID;
+    LONG pcPriClassBase; DWORD dwFlags; WCHAR szExeFile[MAX_PATH];
+} PROCESSENTRY32W, *LPPROCESSENTRY32W;
+BOOL   Process32FirstW(HANDLE snap, LPPROCESSENTRY32W entry);
+BOOL   Process32NextW(HANDLE snap, LPPROCESSENTRY32W entry);
+/* Security: no Windows accounts or ACLs. Asking for them fails, as on a system that has none. */
+typedef void *PSECURITY_DESCRIPTOR;
+typedef void *PSID;
+typedef enum _TOKEN_INFORMATION_CLASS { TokenUser = 1 } TOKEN_INFORMATION_CLASS;
+typedef struct _SID_AND_ATTRIBUTES { PSID Sid; DWORD Attributes; } SID_AND_ATTRIBUTES;
+typedef struct _TOKEN_USER { SID_AND_ATTRIBUTES User; } TOKEN_USER, *PTOKEN_USER;
+#define TOKEN_QUERY 0x0008
+BOOL   OpenProcessToken(HANDLE process, DWORD access, PHANDLE token);
+BOOL   GetTokenInformation(HANDLE token, TOKEN_INFORMATION_CLASS cls, LPVOID info, DWORD size, PDWORD needed);
+BOOL   ConvertSidToStringSidW(PSID sid, LPWSTR *out);
+BOOL   CancelSynchronousIo(HANDLE thread);
+HANDLE OpenMutexW(DWORD access, BOOL inherit, LPCWSTR name);
+/* A program's resources: its .rc's RCDATA, built into the program by its CMakeLists (w32_resources, a table the program
+ * defines; see editor/CMakeLists.txt). FindResource looks there; a program without the table has none. */
+typedef struct { WORD id, type; const unsigned char *data, *end; } W32Resource;
+extern const W32Resource w32_resources[] __attribute__((weak));
+typedef struct HRSRC__ *HRSRC;
+HRSRC  FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type);
+HRSRC  FindResourceA(HMODULE module, LPCSTR name, LPCSTR type);
+HGLOBAL LoadResource(HMODULE module, HRSRC res);
+LPVOID LockResource(HGLOBAL data);
+DWORD  SizeofResource(HMODULE module, HRSRC res);
+
 #ifdef __cplusplus
 }
+#include <exception>
+using std::set_terminate;        /* MSVC's <eh.h> puts it in the global namespace */
+#include <pthread.h>
+/* std::thread::native_handle() is a pthread_t here, not a HANDLE: no blocking call of one is cancelled from outside. */
+static inline BOOL CancelSynchronousIo(pthread_t thread) { (void)thread; return FALSE; }
 #endif
 #endif /* !_WIN32 */
 #endif

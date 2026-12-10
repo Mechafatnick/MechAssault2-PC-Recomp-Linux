@@ -133,6 +133,7 @@ typedef struct {
     RECT         normal;                 /* the restored rectangle (WINDOWPLACEMENT) */
     float        rel_x, rel_y, wheel, hwheel;   /* fractions carried to the next event */
     int          last_mx, last_my;
+    int          accept_drop;             /* DragAcceptFiles */
 } Wnd;
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -877,6 +878,15 @@ HCURSOR LoadCursorA(HINSTANCE inst, LPCSTR name)
     return (HCURSOR)(is_atom(name) ? (uintptr_t)name : 32512);
 }
 HCURSOR LoadCursorW(HINSTANCE inst, LPCWSTR name) { (void)inst; return (HCURSOR)(is_atom(name) ? (uintptr_t)name : 32512); }
+
+HANDLE LoadImageW(HINSTANCE inst, LPCWSTR name, UINT type, int cx, int cy, UINT flags)
+{
+    (void)cx; (void)cy; (void)flags;
+    if (type == IMAGE_ICON) return (HANDLE)LoadIconW(inst, name);      /* (the desktop file names the icon) */
+    if (type == IMAGE_CURSOR) return (HANDLE)LoadCursorW(inst, name);
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return NULL;
+}
 HICON LoadIconA(HINSTANCE inst, LPCSTR name) { (void)inst; (void)name; return (HICON)(uintptr_t)1; }
 HICON LoadIconW(HINSTANCE inst, LPCWSTR name) { (void)inst; (void)name; return (HICON)(uintptr_t)1; }
 
@@ -1950,6 +1960,78 @@ static void route_mouse(const SDL_Event *e)
     pthread_mutex_unlock(&s_lock);
 }
 
+/* Files dropped on a window: collected from DROP_BEGIN to DROP_COMPLETE, then one WM_DROPFILES (HDROP) for a window that
+ * called DragAcceptFiles, with the cursor position in client pixels (DragQueryPoint's). */
+struct HDROP__ { UINT count; POINT pt; wchar_t **files; };
+static struct HDROP__ *s_drop;
+static SDL_WindowID s_drop_win;
+
+static void route_drop(const SDL_DropEvent *d)
+{
+    Wnd *w;
+    if (d->type == SDL_EVENT_DROP_BEGIN || !s_drop) {
+        if (!s_drop) s_drop = (struct HDROP__ *)calloc(1, sizeof *s_drop);
+        if (!s_drop) return;
+        s_drop_win = d->windowID;
+        if (d->type == SDL_EVENT_DROP_BEGIN) return;
+    }
+    if (d->type == SDL_EVENT_DROP_FILE && d->data) {
+        wchar_t **f = (wchar_t **)realloc(s_drop->files, (s_drop->count + 1) * sizeof *f);
+        size_t n = strlen(d->data) + 8;
+        if (!f) return;
+        s_drop->files = f;
+        f[s_drop->count] = (wchar_t *)malloc(n * sizeof(wchar_t));
+        if (f[s_drop->count] && w32_path_to_wide(d->data, f[s_drop->count], n)) s_drop->count++;
+        s_drop->pt.x = (LONG)d->x; s_drop->pt.y = (LONG)d->y;
+        return;
+    }
+    if (d->type != SDL_EVENT_DROP_COMPLETE) return;
+    pthread_mutex_lock(&s_lock);
+    w = wnd_by_id(s_drop_win ? s_drop_win : d->windowID);
+    if (w && w->accept_drop && s_drop->count) {
+        s_drop->pt.x = (LONG)(s_drop->pt.x * w->density); s_drop->pt.y = (LONG)(s_drop->pt.y * w->density);
+        post_to(w, WM_DROPFILES, (WPARAM)s_drop, 0);
+        s_drop = NULL;
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (s_drop) { DragFinish(s_drop); s_drop = NULL; }
+    s_drop_win = 0;
+}
+
+VOID DragAcceptFiles(HWND h, BOOL accept)
+{
+    Wnd *w;
+    pthread_mutex_lock(&s_lock);
+    if ((w = wnd_of(h)) != NULL) w->accept_drop = accept != 0;
+    pthread_mutex_unlock(&s_lock);
+}
+
+UINT DragQueryFileW(HDROP d, UINT index, LPWSTR out, UINT count)
+{
+    size_t n;
+    if (!d) return 0;
+    if (index == 0xFFFFFFFFu) return d->count;
+    if (index >= d->count) return 0;
+    n = wcslen(d->files[index]);
+    if (!out) return (UINT)n;
+    if (!count) return 0;
+    if (n >= count) n = count - 1;
+    wmemcpy(out, d->files[index], n);
+    out[n] = 0;
+    return (UINT)n;
+}
+
+BOOL DragQueryPoint(HDROP d, LPPOINT pt) { if (d && pt) *pt = d->pt; return TRUE; }
+
+VOID DragFinish(HDROP d)
+{
+    UINT i;
+    if (!d) return;
+    for (i = 0; i < d->count; i++) free(d->files[i]);
+    free(d->files);
+    free(d);
+}
+
 static void route_event(const SDL_Event *e)
 {
     switch (e->type) {
@@ -1972,6 +2054,11 @@ static void route_event(const SDL_Event *e)
         pthread_mutex_lock(&s_lock);
         post_all(WM_DISPLAYCHANGE, 32, 0);
         pthread_mutex_unlock(&s_lock);
+        break;
+    case SDL_EVENT_DROP_BEGIN:
+    case SDL_EVENT_DROP_FILE:
+    case SDL_EVENT_DROP_COMPLETE:
+        route_drop(&e->drop);
         break;
     case SDL_EVENT_KEYMAP_CHANGED:
         pthread_mutex_lock(&s_lock);
@@ -2301,6 +2388,146 @@ int MessageBoxW(HWND w, LPCWSTR text, LPCWSTR caption, UINT type)
 }
 
 BOOL MessageBeep(UINT type) { (void)type; return TRUE; }
+
+BOOL FlashWindowEx(PFLASHWINFO f)
+{
+    if (!f) return FALSE;
+    return f->dwFlags == FLASHW_STOP ? TRUE : FlashWindow(f->hwnd, TRUE);
+}
+
+/* Linux's session end is not delayed by a window: logging out ends the program (its own handlers save first). */
+BOOL ShutdownBlockReasonCreate(HWND w, LPCWSTR reason) { (void)w; (void)reason; return TRUE; }
+BOOL ShutdownBlockReasonDestroy(HWND w) { (void)w; return TRUE; }
+
+ULONG_PTR GetClassLongPtrW(HWND h, int index)
+{
+    ULONG_PTR r = 0;
+    Wnd *w;
+    pthread_mutex_lock(&s_lock);
+    if ((w = wnd_of(h)) != NULL && w->cls >= 0 && w->cls < s_nclass) {
+        if (index == GCLP_HCURSOR) r = (ULONG_PTR)s_class[w->cls].cursor;
+        else if (index == GCL_STYLE) r = s_class[w->cls].style;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return r;
+}
+
+HWND GetWindow(HWND h, UINT cmd)
+{
+    HWND r = NULL;
+    Wnd *w;
+    pthread_mutex_lock(&s_lock);
+    if ((w = wnd_of(h)) != NULL && cmd == GW_OWNER && !(w->style & WS_CHILD)) r = w->parent;
+    pthread_mutex_unlock(&s_lock);
+    return r;
+}
+
+/* ==== File and folder pickers (the shell's dialogs, commdlg's GetOpenFileName) ================================= */
+/* SDL3's dialogs (the desktop's portal, else zenity or kdialog), modal for the calling thread: shown from the UI thread,
+ * answered through a callback, waited for here. kind: 0 open a file, 1 save a file, 2 pick a folder. filter_name and
+ * patterns are the Windows dialog's ("Scenario (*.ma2map)", "*.ma2map;*.ma2"); either may be NULL. */
+typedef struct {
+    int kind;
+    SDL_Window *owner;
+    SDL_DialogFileFilter filter[2];
+    int nfilter;
+    char name[256], pattern[256], location[PATH_MAX];
+    pthread_mutex_t mx;
+    pthread_cond_t cv;
+    int done;
+    char result[PATH_MAX];
+} FileDialog;
+
+static void SDLCALL file_dialog_done(void *v, const char *const *files, int filter)
+{
+    FileDialog *d = (FileDialog *)v;
+    (void)filter;
+    pthread_mutex_lock(&d->mx);
+    if (files && files[0]) snprintf(d->result, sizeof d->result, "%s", files[0]);
+    d->done = 1;
+    pthread_cond_broadcast(&d->cv);
+    pthread_mutex_unlock(&d->mx);
+}
+
+static void SDLCALL file_dialog_show(void *v)
+{
+    FileDialog *d = (FileDialog *)v;
+    const char *loc = d->location[0] ? d->location : NULL;
+    if (d->kind == 2) SDL_ShowOpenFolderDialog(file_dialog_done, d, d->owner, loc, false);
+    else if (d->kind == 1) SDL_ShowSaveFileDialog(file_dialog_done, d, d->owner, d->nfilter ? d->filter : NULL, d->nfilter, loc);
+    else SDL_ShowOpenFileDialog(file_dialog_done, d, d->owner, d->nfilter ? d->filter : NULL, d->nfilter, loc, false);
+}
+
+int w32_file_dialog(int kind, HWND owner, LPCWSTR folder, LPCWSTR name, LPCWSTR filter_name, LPCWSTR patterns,
+                    LPWSTR out, DWORD out_count)
+{
+    FileDialog *d;
+    char dir[PATH_MAX], file[PATH_MAX], pat[256];
+    int n, ok = 0;
+    if (!out || !out_count || !w32_ui_ensure() || on_ui_thread()) return 0;
+    out[0] = 0;
+    d = (FileDialog *)calloc(1, sizeof *d);
+    if (!d) return 0;
+    d->kind = kind;
+    d->owner = (SDL_Window *)w32_sdl_window(owner);
+    pthread_mutex_init(&d->mx, NULL);
+    pthread_cond_init(&d->cv, NULL);
+    dir[0] = file[0] = 0;
+    if (folder && folder[0]) { utf8_of(folder, file, sizeof file); if (!w32_path_resolve(file, dir, sizeof dir)) dir[0] = 0; }
+    file[0] = 0;
+    if (name && name[0]) utf8_of(name, file, sizeof file);
+    if (dir[0] && file[0]) snprintf(d->location, sizeof d->location, "%s/%s", dir, file);
+    else if (dir[0]) snprintf(d->location, sizeof d->location, "%s/", dir);
+    else if (file[0]) snprintf(d->location, sizeof d->location, "%s", file);
+    if (patterns && patterns[0] && kind != 2) {
+        /* "*.ma2map;*.wav" -> "ma2map;wav"; "*.*" -> "*" */
+        char *o = d->pattern, *p;
+        utf8_of(patterns, pat, sizeof pat);
+        for (p = strtok(pat, ";"); p; p = strtok(NULL, ";")) {
+            while (*p == ' ') p++;
+            if (!strncmp(p, "*.", 2)) p += 2;
+            if (!strcmp(p, "*")) p = "*";
+            n = snprintf(o, sizeof d->pattern - (size_t)(o - d->pattern), "%s%s", o == d->pattern ? "" : ";", p);
+            if (n < 0) break;
+            o += n;
+        }
+        if (filter_name && filter_name[0]) utf8_of(filter_name, d->name, sizeof d->name);
+        else snprintf(d->name, sizeof d->name, "%s", d->pattern);
+        d->filter[0].name = d->name;
+        d->filter[0].pattern = d->pattern;
+        d->nfilter = 1;
+    }
+    w32_ui_call(file_dialog_show, d);
+    pthread_mutex_lock(&d->mx);
+    while (!d->done) pthread_cond_wait(&d->cv, &d->mx);
+    pthread_mutex_unlock(&d->mx);
+    if (d->result[0]) {
+        /* Windows form, as every path this layer hands back (w32_path_resolve takes it back). */
+        ok = w32_path_to_wide(d->result, out, out_count) > 0;
+    }
+    /* (d stays allocated if SDL never answered: the wait above would not have ended.) */
+    pthread_mutex_destroy(&d->mx);
+    pthread_cond_destroy(&d->cv);
+    free(d);
+    return ok;
+}
+
+/* commdlg: the first filter pair of lpstrFilter ("Name\0*.ext;*.ext2\0...\0\0"), the initial folder and file name. */
+static BOOL ofn_dialog(LPOPENFILENAMEW o, int save)
+{
+    LPCWSTR fname = NULL, fpat = NULL;
+    wchar_t got[MAX_PATH * 4];
+    if (!o || !o->lpstrFile || !o->nMaxFile) return FALSE;
+    if (o->lpstrFilter && o->lpstrFilter[0]) { fname = o->lpstrFilter; fpat = fname + wcslen(fname) + 1; }
+    if (!w32_file_dialog(save, o->hwndOwner, o->lpstrInitialDir, o->lpstrFile[0] ? o->lpstrFile : NULL, fname, fpat,
+                         got, (DWORD)(sizeof got / sizeof got[0])))
+        return FALSE;
+    if (wcslen(got) + 1 > o->nMaxFile) return FALSE;
+    wcscpy(o->lpstrFile, got);
+    return TRUE;
+}
+BOOL GetOpenFileNameW(LPOPENFILENAMEW o) { return ofn_dialog(o, 0); }
+BOOL GetSaveFileNameW(LPOPENFILENAMEW o) { return ofn_dialog(o, 1); }
 
 /* ==== The clipboard (text) ===================================================================================== */
 static HGLOBAL s_clip_data;

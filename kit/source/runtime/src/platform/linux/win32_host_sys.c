@@ -888,8 +888,9 @@ HRESULT SHGetKnownFolderPath(REFKNOWNFOLDERID id, DWORD flags, HANDLE token, PWS
     *out = NULL;
     if (!id || !known_folder(id, path, sizeof path)) return E_FAIL;
     if (flags & KF_FLAG_CREATE) make_dirs(path);
-    n = strlen(path) + 1;
+    n = strlen(path) + 3;                          /* (+2: the Windows form's "Z:") */
     *out = (PWSTR)CoTaskMemAlloc(n * sizeof(WCHAR));
+    if (!*out) return E_OUTOFMEMORY;
     w32_path_to_wide(path, *out, n);
     return S_OK;
 }
@@ -1156,3 +1157,124 @@ int SHCreateDirectoryExW(HWND w, LPCWSTR path, const SECURITY_ATTRIBUTES *sa)
     if (!path || WideCharToMultiByte(CP_UTF8, 0, path, -1, p, sizeof p, NULL, NULL) <= 0) return ERROR_BAD_PATHNAME;
     return SHCreateDirectoryExA(w, p, sa);
 }
+
+/* ---- The rest of what the Scenario Editor uses -------------------------------------------------------------- */
+UINT SetErrorMode(UINT mode) { static UINT s_mode; UINT old = s_mode; s_mode = mode; return old; }
+
+/* ~/.cache/MechAssault2/windows/Fonts: Windows' font file names linked to the faces fontconfig picks for them. */
+static void windows_fonts(const char *dir)
+{
+    static const struct { const char *file, *pattern; } faces[] = {
+        { "segoeui.ttf", "Segoe UI,Noto Sans,Cantarell,Ubuntu,DejaVu Sans:style=Regular" },
+        { "segoeuib.ttf", "Segoe UI,Noto Sans,Cantarell,Ubuntu,DejaVu Sans:style=Bold" },
+        { "impact.ttf", "Impact,Oswald,Anton,Noto Sans Display,DejaVu Sans:style=Bold:width=75" },
+        { "consola.ttf", "Consolas,DejaVu Sans Mono,Noto Sans Mono:style=Regular" },
+        { "arial.ttf", "Arial,Liberation Sans,DejaVu Sans:style=Regular" },
+    };
+    char fonts[PATH_MAX], link_path[PATH_MAX], cmd[PATH_MAX], target[PATH_MAX];
+    size_t i;
+    snprintf(fonts, sizeof fonts, "%s/Fonts", dir);
+    make_dirs(fonts);
+    for (i = 0; i < sizeof faces / sizeof faces[0]; i++) {
+        FILE *p;
+        size_t n;
+        snprintf(link_path, sizeof link_path, "%s/%s", fonts, faces[i].file);
+        if (access(link_path, R_OK) == 0) continue;
+        unlink(link_path);                                     /* (a link left by a font since removed) */
+        snprintf(cmd, sizeof cmd, "fc-match -f '%%{file}' '%s' 2>/dev/null", faces[i].pattern);
+        if (!(p = popen(cmd, "r"))) continue;
+        n = fread(target, 1, sizeof target - 1, p);
+        pclose(p);
+        target[n] = 0;
+        /* TrueType or OpenType only (ImGui's loader); fontconfig may answer with a .pcf.gz or a .pfb */
+        if (n > 4 && (strstr(target, ".ttf") || strstr(target, ".otf") || strstr(target, ".TTF")) && access(target, R_OK) == 0)
+            if (symlink(target, link_path) != 0) { /* (another process made it) */ }
+    }
+}
+
+UINT GetWindowsDirectoryW(LPWSTR out, UINT size)
+{
+    static char dir[PATH_MAX];
+    wchar_t w[PATH_MAX];
+    size_t n;
+    if (!dir[0]) {
+        xdg_base("XDG_CACHE_HOME", ".cache", dir, sizeof dir);
+        strncat(dir, "/MechAssault2/windows", sizeof dir - strlen(dir) - 1);
+    }
+    windows_fonts(dir);
+    n = w32_path_to_wide(dir, w, PATH_MAX);
+    if (!out || size <= n) return (UINT)(n + 1);
+    wmemcpy(out, w, n + 1);
+    return (UINT)n;
+}
+
+/* The C library's environment, as wide text (a copy per name, kept: _wgetenv's pointers stay valid). */
+wchar_t *_wgetenv(const wchar_t *name)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { char name[128]; wchar_t *value; } cache[64];
+    static int used;
+    char n8[128];
+    const char *v;
+    wchar_t *r = NULL;
+    int i, len;
+    if (!name || WideCharToMultiByte(CP_UTF8, 0, name, -1, n8, sizeof n8, NULL, NULL) <= 0) return NULL;
+    if (!(v = getenv(n8))) return NULL;
+    pthread_mutex_lock(&lock);
+    for (i = 0; i < used; i++) if (!strcmp(cache[i].name, n8)) break;
+    len = MultiByteToWideChar(CP_UTF8, 0, v, -1, NULL, 0);
+    if (len > 0 && (r = (wchar_t *)malloc((size_t)len * sizeof(wchar_t))) != NULL) {
+        MultiByteToWideChar(CP_UTF8, 0, v, -1, r, len);
+        if (i < used) { free(cache[i].value); cache[i].value = r; }          /* (the old copy may still be read: kept short) */
+        else if (used < 64) { snprintf(cache[used].name, sizeof cache[used].name, "%s", n8); cache[used++].value = r; }
+    }
+    pthread_mutex_unlock(&lock);
+    return r;
+}
+
+_invalid_parameter_handler _set_invalid_parameter_handler(_invalid_parameter_handler h)
+{
+    static _invalid_parameter_handler s_h;
+    _invalid_parameter_handler old = s_h;
+    s_h = h;        /* (glibc reports no invalid parameters: kept for the caller only) */
+    return old;
+}
+unsigned int _set_abort_behavior(unsigned int flags, unsigned int mask) { (void)flags; (void)mask; return 0; }
+
+HANDLE OpenFileMappingW(DWORD access, BOOL inherit, LPCWSTR name)
+{
+    (void)access; (void)inherit; (void)name;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
+
+BOOL Process32FirstW(HANDLE snap, LPPROCESSENTRY32W e) { (void)snap; (void)e; SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
+BOOL Process32NextW(HANDLE snap, LPPROCESSENTRY32W e) { (void)snap; (void)e; SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
+BOOL OpenProcessToken(HANDLE p, DWORD access, PHANDLE token) { (void)p; (void)access; if (token) *token = NULL; SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+BOOL GetTokenInformation(HANDLE t, TOKEN_INFORMATION_CLASS c, LPVOID info, DWORD size, PDWORD needed)
+{ (void)t; (void)c; (void)info; (void)size; if (needed) *needed = 0; SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+BOOL ConvertSidToStringSidW(PSID sid, LPWSTR *out) { (void)sid; if (out) *out = NULL; SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+BOOL CancelSynchronousIo(HANDLE thread) { (void)thread; SetLastError(ERROR_NOT_FOUND); return FALSE; }
+
+HANDLE OpenMutexW(DWORD access, BOOL inherit, LPCWSTR name)
+{
+    (void)access; (void)inherit; (void)name;    /* (named objects are not shared between processes here) */
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
+
+/* ---- Resources ------------------------------------------------------------------------------------------------- */
+static HRSRC find_resource(uintptr_t name, uintptr_t type)
+{
+    const W32Resource *r;
+    if (!w32_resources || name > 0xFFFF || type > 0xFFFF) { SetLastError(ERROR_RESOURCE_NAME_NOT_FOUND); return NULL; }
+    for (r = w32_resources; r->data; r++)
+        if (r->id == name && r->type == type) return (HRSRC)r;
+    SetLastError(ERROR_RESOURCE_NAME_NOT_FOUND);
+    return NULL;
+}
+HRSRC FindResourceW(HMODULE m, LPCWSTR name, LPCWSTR type) { (void)m; return find_resource((uintptr_t)name, (uintptr_t)type); }
+HRSRC FindResourceA(HMODULE m, LPCSTR name, LPCSTR type) { (void)m; return find_resource((uintptr_t)name, (uintptr_t)type); }
+HGLOBAL LoadResource(HMODULE m, HRSRC r) { (void)m; return (HGLOBAL)r; }
+LPVOID LockResource(HGLOBAL g) { return g ? (LPVOID)((const W32Resource *)g)->data : NULL; }
+DWORD SizeofResource(HMODULE m, HRSRC r) { (void)m; return r ? (DWORD)(((const W32Resource *)r)->end - ((const W32Resource *)r)->data) : 0; }

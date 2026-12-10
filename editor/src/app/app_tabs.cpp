@@ -2974,7 +2974,7 @@ void App::settings_folders() {
         std::error_code ec;
         fs::create_directories(settings_.scenarios(), ec);
         if (background) message("Open folder", "Scenario folder: " + path_utf8(settings_.scenarios()));  // hidden editor: no Explorer window
-            else ShellExecuteW(hwnd_, L"open", settings_.scenarios().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            else ShellExecuteW(hwnd_, L"open", settings_.scenarios().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SeparatorText("Game folder");
     ImGui::TextWrapped("%s", gd_.is_open() ? path_utf8(gd_.install()).c_str() : "(not found)");

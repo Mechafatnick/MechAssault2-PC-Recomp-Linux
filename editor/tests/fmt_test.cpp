@@ -384,7 +384,7 @@ static int run_mtb_sweep(GameData& gd, const fs::path& out_path) {
     };
     auto in_common = [&](const std::string& p) { return gd.common().find(p) >= 0; };
     auto on_disc = [&](const std::string& p) { return in_common(p) || cat.archive_of(p) >= 0; };
-    FILE* out = _wfopen(out_path.c_str(), L"w");
+    FILE* out = _wfopen(out_path.wstring().c_str(), L"w");
     if (!out) { printf("cannot write %s\n", path_utf8(out_path).c_str()); return 2; }
     fprintf(out, "uid\tname\tclass\tcategory\tmtb_only_templates\tunshipped_files_before_fix\tfails_on_bases_before_fix\tfails_on\n");
     size_t placeable = 0, with_refs = 0, affected = 0, unfixable = 0;

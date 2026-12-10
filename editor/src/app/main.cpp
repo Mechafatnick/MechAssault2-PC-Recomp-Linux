@@ -67,14 +67,14 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
     wchar_t stamp[64];
     swprintf(stamp, 64, L"ScenarioEditor-%04d%02d%02d-%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     fs::path dmp = dir / (std::wstring(stamp) + L".dmp"), log = dir / (std::wstring(stamp) + L".txt");
-    HANDLE f = CreateFileW(dmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE f = CreateFileW(dmp.wstring().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f != INVALID_HANDLE_VALUE) {
         MINIDUMP_EXCEPTION_INFORMATION mei{GetCurrentThreadId(), ep, FALSE};
         MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, MINIDUMP_TYPE(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo),
                           &mei, nullptr, nullptr);
         CloseHandle(f);
     }
-    if (FILE* lf = _wfopen(log.c_str(), L"w")) {
+    if (FILE* lf = _wfopen(log.wstring().c_str(), L"w")) {
         HMODULE mod = nullptr;
         void* addr = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)addr, &mod);
@@ -93,7 +93,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
     msg += saved ? L"Your work was saved to the recovery slot; the editor offers to restore it the next time it starts."
            : save_timed_out ? L"Saving your work to the recovery slot did not finish (the editor was stuck), so the last automatic recovery copy, if any, is what remains."
                             : L"Your work could not be saved to the recovery slot (there may have been nothing unsaved, or the save failed).";
-    msg += L"\n\nA crash report was written to:\n" + dir.native();
+    msg += L"\n\nA crash report was written to:\n" + dir.wstring();
     if (!g_automation) MessageBoxW(g_hwnd, msg.c_str(), L"MA2 Scenario Editor", MB_ICONERROR | MB_OK);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -398,7 +398,7 @@ static LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             // Live: closing (Alt+F4, the close button, File > Back to the game) hands back to the game, which comes on screen
             // first; the window goes when it has (main loop, return_done).
             if (g_live.active() && !g_live.game_gone()) {
-                g_live.request_return(g_app ? g_app->doc_path().native() : std::wstring());
+                g_live.request_return(g_app ? g_app->doc_path().wstring() : std::wstring());
                 return 0;
             }
             break;
@@ -510,7 +510,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (g_automation && settings_file.empty()) {
         wchar_t tmp[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
-        settings_file = (fs::path(tmp) / L"MA2SE-automation" / L"ScenarioEditor.ini").native();
+        settings_file = (fs::path(tmp) / L"MA2SE-automation" / L"ScenarioEditor.ini").wstring();
     }
     if (!settings_file.empty()) ed::Settings::set_ini_override(settings_file);
     // Automation: nothing may ever pop up on the user's screen. Question boxes and file pickers are
@@ -676,7 +676,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 std::wstring note;
                 if (int ev = g_live.game_event(&note); ev >= 0) app.live_game_event(ev, note);
                 ed::App::LiveTest t;
-                if (app.take_live_test(t)) g_live.request_test(t.file.native(), t.mode, t.red, t.blue, t.skill);
+                if (app.take_live_test(t)) g_live.request_test(t.file.wstring(), t.mode, t.red, t.blue, t.skill);
                 if (g_live.return_done()) {
                     g_live.close();
                     DestroyWindow(hwnd);  // WM_DESTROY -> WM_QUIT: the loop ends, the result file is written, exit code 0

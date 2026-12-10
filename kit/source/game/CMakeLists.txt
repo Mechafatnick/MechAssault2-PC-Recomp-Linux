@@ -158,6 +158,8 @@ if(NOT WIN32)
     # DXVK's libraries go in lib/ beside the game (the installer puts them there; the build tree gets a copy, so the
     # game runs from it too). The game finds them there wherever the folder is moved.
     set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN/lib")
+    # DT_RPATH, not DT_RUNPATH: it also finds libdxvk_dxgi for libdxvk_d3d11, which has no search path of its own.
+    target_link_options(${PROJECT_NAME} PRIVATE -Wl,--disable-new-dtags)
     get_target_property(ma2_dxvk_d3d11 PkgConfig::MA2_DXVK_D3D11 INTERFACE_LINK_LIBRARIES)
     get_target_property(ma2_dxvk_dxgi PkgConfig::MA2_DXVK_DXGI INTERFACE_LINK_LIBRARIES)
     foreach(lib ${ma2_dxvk_d3d11} ${ma2_dxvk_dxgi})

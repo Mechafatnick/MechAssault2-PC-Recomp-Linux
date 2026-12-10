@@ -32,6 +32,11 @@ elseif(MA2_LINUX)
     target_include_directories(platform PUBLIC ${XBOXRECOMP_SRC_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(platform PUBLIC ma2_win32_linux)
     target_link_libraries(ma2_d3dcompiler PUBLIC platform)
+    # main() calling wWinMain, for the Windows programs built here (the Scenario Editor).
+    add_library(ma2_wwinmain STATIC linux/wwinmain.c)
+    target_link_libraries(ma2_wwinmain PUBLIC platform)
+    add_library(ma2_wmain STATIC linux/wmain.c)
+    target_link_libraries(ma2_wmain PUBLIC platform)
 else()
     add_library(platform STATIC win32_compat.c pc_frontend.c)
     target_include_directories(platform PUBLIC

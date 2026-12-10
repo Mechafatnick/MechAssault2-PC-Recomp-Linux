@@ -142,10 +142,19 @@ char *w32_path_resolve_w(const wchar_t *in, char *out, size_t size)
     return w32_path_resolve(utf8, out, size);
 }
 
+/* A program written with std::filesystem (the Scenario Editor) defines w32_posix_paths = 1: the paths this layer hands
+ * back stay in Linux's form, which std::filesystem takes; the game's C code gets Windows' ("Z:\\home\\..."), whose
+ * backslashes it cuts at. Both forms are taken everywhere a path comes in (w32_path_resolve). */
+extern const int w32_posix_paths __attribute__((weak));
+
 char *w32_path_to_windows(const char *in, char *out, size_t size)
 {
     size_t n = 0, i;
     if (!in || !out || size < 3) return NULL;
+    if (&w32_posix_paths && w32_posix_paths) {
+        if (strlen(in) >= size) return NULL;
+        return strcpy(out, in);
+    }
     if (in[0] == '/') { out[0] = 'Z'; out[1] = ':'; n = 2; }
     for (i = 0; in[i]; i++) {
         if (n + 1 >= size) { out[n] = 0; return NULL; }
