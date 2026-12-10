@@ -281,8 +281,14 @@ HANDLE CreateFileA(LPCSTR name, DWORD desired, DWORD share, LPSECURITY_ATTRIBUTE
     char path[PATH_MAX];
     struct stat st;
     int rw = O_RDONLY, extra = 0, fd, existed;
-    int want_w = (desired & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_ATTRIBUTES | DELETE)) != 0;
-    int want_r = (desired & (GENERIC_READ | GENERIC_ALL)) != 0;
+    /* The specific rights count as much as the generic ones: the game's kernel opens with FILE_WRITE_DATA (NT's
+     * NtCreateFile rights), and a descriptor opened read-only then fails every write with EBADF (error 6). */
+    int want_w = (desired & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
+    int want_r = (desired & (GENERIC_READ | GENERIC_ALL | GENERIC_EXECUTE | FILE_READ_DATA | FILE_EXECUTE)) != 0;
+    /* Rights that change the file's attributes or name but not its bytes, and MAXIMUM_ALLOWED: writable if this user
+     * may write the file, else read-only (Windows grants what it can for these; a read-only file still opens). */
+    int maybe_w = !want_w && (desired & (FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | DELETE | WRITE_DAC | WRITE_OWNER |
+                                         MAXIMUM_ALLOWED)) != 0;
 
     (void)share; (void)sa; (void)templ;
     if (!name || !w32_path_resolve(name, path, sizeof path)) {
@@ -299,6 +305,7 @@ HANDLE CreateFileA(LPCSTR name, DWORD desired, DWORD share, LPSECURITY_ATTRIBUTE
     }
     if (want_w && want_r) rw = O_RDWR;
     else if (want_w) rw = O_WRONLY;
+    else if (maybe_w) rw = O_RDWR;
     switch (disp) {
     case CREATE_NEW:        extra = O_CREAT | O_EXCL; break;
     case CREATE_ALWAYS:     extra = O_CREAT | O_TRUNC; break;
@@ -309,6 +316,7 @@ HANDLE CreateFileA(LPCSTR name, DWORD desired, DWORD share, LPSECURITY_ATTRIBUTE
     }
     if ((extra & (O_CREAT | O_TRUNC)) && rw == O_RDONLY) rw = O_RDWR;
     fd = open(path, rw | extra | O_CLOEXEC, 0644);
+    if (fd < 0 && maybe_w && (errno == EACCES || errno == EROFS || errno == EPERM)) fd = open(path, O_RDONLY | extra | O_CLOEXEC, 0644);
     if (fd < 0) {
         DWORD e = w32_error_from_errno(errno);
         if (errno == EEXIST) e = ERROR_FILE_EXISTS;
@@ -376,6 +384,7 @@ BOOL ReadFile(HANDLE h, LPVOID buf, DWORD len, LPDWORD nread, void *overlapped)
     } else {
         do n = read(fd, buf, len); while (n < 0 && errno == EINTR);
     }
+    if (n < 0 && errno == EBADF) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }   /* (opened without read access) */
     if (n < 0) return fail_errno();
     if (nread) *nread = (DWORD)n;
     /* Win32: an overlapped read at or past the end fails with ERROR_HANDLE_EOF; a plain one returns 0 bytes. */
@@ -407,6 +416,8 @@ BOOL WriteFile(HANDLE h, LPCVOID buf, DWORD len, LPDWORD nwritten, void *overlap
     } else {
         do n = write(fd, buf, len); while (n < 0 && errno == EINTR);
     }
+    /* A handle opened without write access: Windows says ERROR_ACCESS_DENIED, not an invalid handle. */
+    if (n < 0 && errno == EBADF) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
     if (n < 0) return fail_errno();
     if (nwritten) *nwritten = (DWORD)n;
     return TRUE;

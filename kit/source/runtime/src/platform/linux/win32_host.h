@@ -141,6 +141,15 @@ int w32_Utf16ToMultiByte(UINT cp, DWORD flags, const uint16_t *src, int len, cha
 #define FILE_APPEND_DATA      0x0004u
 #define FILE_READ_EA          0x0008u
 #define FILE_WRITE_EA         0x0010u
+#ifndef WRITE_DAC
+#define WRITE_DAC 0x00040000
+#endif
+#ifndef WRITE_OWNER
+#define WRITE_OWNER 0x00080000
+#endif
+#ifndef MAXIMUM_ALLOWED
+#define MAXIMUM_ALLOWED 0x02000000
+#endif
 #define FILE_EXECUTE          0x0020u
 #define FILE_READ_ATTRIBUTES  0x0080u
 #define FILE_WRITE_ATTRIBUTES 0x0100u
