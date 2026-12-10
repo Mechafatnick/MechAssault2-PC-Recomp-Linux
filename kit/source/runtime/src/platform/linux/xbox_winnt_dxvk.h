@@ -121,13 +121,40 @@ typedef struct _SYSTEMTIME {
     WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
 } SYSTEMTIME, *PSYSTEMTIME, *LPSYSTEMTIME;
 
-/* The toolkit's register snapshot for fault handlers (xbox_winnt.h). */
-typedef union Register { uint32_t X; uint8_t SR[4]; } REG;
-typedef uint32_t IREG;
-typedef struct ProcessorCONTEXT {
-    REG EAX, EBX, ECX, EDX;
-    IREG ESI, EDI, ESP, EBP, EIP, EFlags;
-} *PCONTEXT;
+/* The x64 CONTEXT, as Windows lays it out: the vectored exception handlers (MMIO traps, watchpoints, the crash report)
+ * and the profilers read and change it, and win32_host_seh.c fills it from the signal's ucontext and writes it back. */
+typedef struct __attribute__((aligned(16))) _M128A { uint64_t Low; int64_t High; } M128A, *PM128A;
+typedef struct __attribute__((aligned(16))) _XSAVE_FORMAT {
+    WORD ControlWord, StatusWord; BYTE TagWord, Reserved1; WORD ErrorOpcode; DWORD ErrorOffset; WORD ErrorSelector,
+    Reserved2; DWORD DataOffset; WORD DataSelector, Reserved3; DWORD MxCsr, MxCsr_Mask; M128A FloatRegisters[8];
+    M128A XmmRegisters[16]; BYTE Reserved4[96];
+} XSAVE_FORMAT, XMM_SAVE_AREA32, *PXMM_SAVE_AREA32;
+typedef struct __attribute__((aligned(16))) _CONTEXT {
+    uint64_t P1Home, P2Home, P3Home, P4Home, P5Home, P6Home;
+    DWORD ContextFlags, MxCsr;
+    WORD SegCs, SegDs, SegEs, SegFs, SegGs, SegSs;
+    DWORD EFlags;
+    uint64_t Dr0, Dr1, Dr2, Dr3, Dr6, Dr7;
+    uint64_t Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15;
+    uint64_t Rip;
+    union {
+        XMM_SAVE_AREA32 FltSave;
+        struct {
+            M128A Header[2], Legacy[8];
+            M128A Xmm0, Xmm1, Xmm2, Xmm3, Xmm4, Xmm5, Xmm6, Xmm7, Xmm8, Xmm9, Xmm10, Xmm11, Xmm12, Xmm13, Xmm14, Xmm15;
+        };
+    };
+    M128A VectorRegister[26];
+    uint64_t VectorControl, DebugControl, LastBranchToRip, LastBranchFromRip, LastExceptionToRip, LastExceptionFromRip;
+} CONTEXT, *PCONTEXT, *LPCONTEXT;
+#define CONTEXT_AMD64           0x00100000L
+#define CONTEXT_CONTROL         (CONTEXT_AMD64 | 0x1L)
+#define CONTEXT_INTEGER         (CONTEXT_AMD64 | 0x2L)
+#define CONTEXT_SEGMENTS        (CONTEXT_AMD64 | 0x4L)
+#define CONTEXT_FLOATING_POINT  (CONTEXT_AMD64 | 0x8L)
+#define CONTEXT_DEBUG_REGISTERS (CONTEXT_AMD64 | 0x10L)
+#define CONTEXT_FULL            (CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT)
+#define CONTEXT_ALL             (CONTEXT_FULL | CONTEXT_SEGMENTS | CONTEXT_DEBUG_REGISTERS)
 
 #ifndef NULL
 #define NULL ((void *)0)

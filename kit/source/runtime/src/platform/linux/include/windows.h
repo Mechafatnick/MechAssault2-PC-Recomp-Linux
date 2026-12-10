@@ -7,4 +7,5 @@
 #include "../msvc_compat.h"
 #include "../../xbox_winnt.h"
 #include "../win32_host.h"
+#include "../win32_host_window.h"
 #endif

@@ -1751,6 +1751,7 @@ BOOL FlushFileBuffers(HANDLE h)
     return fsync(fd) == 0;
 }
 
+#if !defined(MA2_LINUX)   /* MechAssault 2's port: linux/win32_host_window.c */
 /* ===================================================================== */
 /* Keyboard + window helpers -- stubs. Real keyboard polling will come   */
 /* via SDL_GetKeyboardState when main.c gets its SDL2 port.              */
@@ -1781,6 +1782,8 @@ LRESULT DispatchMessageA(const MSG *m) { (void)m; return 0; }
 /* XInput stub: real gamepad is wired through input_compat (SDL2). */
 DWORD XInputGetState(DWORD idx, XINPUT_STATE *state)
 { (void)idx; if (state) memset(state, 0, sizeof(*state)); return ERROR_DEVICE_NOT_CONNECTED; }
+
+#endif /* !MA2_LINUX */
 
 BOOL TerminateProcess(HANDLE process, UINT exitCode)
 {
@@ -2272,6 +2275,7 @@ VOID RtlUnwind(PVOID TargetFrame, PVOID TargetIp,
     /* TODO: Windows SEH unwinding is not yet emulated on Linux. */
 }
 
+#if !defined(MA2_LINUX)   /* MechAssault 2's port: vectored exceptions on signals, linux/win32_host_seh.c */
 VOID RaiseException(DWORD code, DWORD flags, DWORD nargs, const ULONG_PTR *args)
 {
     (void)flags; (void)nargs; (void)args;
@@ -2282,6 +2286,7 @@ VOID RaiseException(DWORD code, DWORD flags, DWORD nargs, const ULONG_PTR *args)
 PVOID AddVectoredExceptionHandler(ULONG First, PVECTORED_EXCEPTION_HANDLER Handler)
 { (void)First; (void)Handler; return NULL; }   /* TODO: wire to sigaction */
 ULONG RemoveVectoredExceptionHandler(PVOID h) { (void)h; return 1; }
+#endif
 
 /* Start this program again in this process: same arguments, the environment as
  * it stands now. Every other thread ends with the exec. Returns -1 (errno set)

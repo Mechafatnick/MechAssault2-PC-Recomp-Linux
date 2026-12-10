@@ -49,6 +49,7 @@ static const char *exe_path(void)
 DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD count)
 {
     const char *p = exe_path();
+    char win[PATH_MAX + 8];
     Dl_info info;
     size_t n;
     if (m && m != GetModuleHandleA(NULL)) {
@@ -56,6 +57,8 @@ DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD count)
         p = (lm && lm->l_name && lm->l_name[0]) ? lm->l_name : p;
         (void)info;
     }
+    if (!w32_path_to_windows(p, win, sizeof win)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return 0; }
+    p = win;
     n = strlen(p);
     if (!out || !count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
     if (n >= count) { memcpy(out, p, count - 1); out[count - 1] = 0; SetLastError(ERROR_INSUFFICIENT_BUFFER); return count; }
@@ -69,8 +72,9 @@ DWORD GetModuleFileNameW(HMODULE m, LPWSTR out, DWORD count)
     char utf8[PATH_MAX];
     wchar_t wide[PATH_MAX];
     size_t n;
-    GetModuleFileNameA(m, utf8, sizeof utf8);
-    n = w32_path_to_wide(utf8, wide, PATH_MAX);
+    if (!GetModuleFileNameA(m, utf8, sizeof utf8)) return 0;
+    n = (size_t)MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, PATH_MAX);
+    n = n ? n - 1 : 0;
     if (!out || !count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
     if (n >= count) { wmemcpy(out, wide, count - 1); out[count - 1] = 0; SetLastError(ERROR_INSUFFICIENT_BUFFER); return count; }
     wmemcpy(out, wide, n + 1);
@@ -117,13 +121,36 @@ BOOL GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *out)
 
 /* Windows DLLs have no Linux counterpart under their own names (powrprof.dll, dbghelp.dll, ...): the load fails and
  * the callers do without, as they do on a Windows that lacks the DLL. A Linux library name loads. */
+/* The Windows libraries this port has a Linux counterpart for; any other DLL is not found (the Windows code's
+ * fallback path then runs, as it does on a Windows that lacks the DLL). */
+/* win32_host_window.c's, when it is linked in (a program without windows links only the file and system layer). */
+extern int w32_ui_ensure(void) __attribute__((weak));
+
+static const char *linux_library(const char *name)
+{
+    static const struct { const char *dll, *so; } map[] = {
+        { "SDL3.dll", "libSDL3.so.0" },
+        { "dxgi.dll", "libdxvk_dxgi.so" },
+        { "d3d11.dll", "libdxvk_d3d11.so" },
+    };
+    const char *base = name, *s;
+    size_t i, n = strlen(name);
+    for (s = name; *s; s++) if (*s == '/' || *s == '\\') base = s + 1;
+    for (i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcasecmp(base, map[i].dll)) return map[i].so;
+    if (n > 4 && !strcasecmp(name + n - 4, ".dll")) return NULL;
+    return name;
+}
+
 HMODULE LoadLibraryA(LPCSTR name)
 {
     void *h;
-    size_t n = name ? strlen(name) : 0;
+    const char *so;
     if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
-    if (n > 4 && !strcasecmp(name + n - 4, ".dll")) { SetLastError(ERROR_MOD_NOT_FOUND); return NULL; }
-    h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+    so = linux_library(name);
+    if (!so) { SetLastError(ERROR_MOD_NOT_FOUND); return NULL; }
+    /* SDL3 is started on this layer's UI thread before anyone else uses it (win32_host_window.c). */
+    if (!strncmp(so, "libSDL3", 7) && w32_ui_ensure) w32_ui_ensure();
+    h = dlopen(so, RTLD_NOW | RTLD_LOCAL);
     if (!h) SetLastError(ERROR_MOD_NOT_FOUND);
     return (HMODULE)h;
 }
@@ -240,7 +267,8 @@ DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR out, DWORD size)
     if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     WideCharToMultiByte(CP_UTF8, 0, name, -1, n8, sizeof n8, NULL, NULL);
     if (!GetEnvironmentVariableA(n8, v8, sizeof v8)) return 0;
-    n = w32_path_to_wide(v8, w, 32768);
+    n = (size_t)MultiByteToWideChar(CP_UTF8, 0, v8, -1, w, 32768);
+    n = n ? n - 1 : 0;
     if (!out || size <= n) return (DWORD)(n + 1);
     wmemcpy(out, w, n + 1);
     return (DWORD)n;
@@ -881,3 +909,98 @@ UINT GetSystemDirectoryW(LPWSTR out, UINT size) { if (size < 2) return 2; out[0]
 
 /* ---- Debugging ----------------------------------------------------------------------------------------------- */
 
+
+/* ---- bcrypt: SHA-256 --------------------------------------------------------------------------------------------- */
+typedef struct { uint32_t h[8]; uint64_t bytes; uint8_t buf[64]; size_t n; } Sha256;
+
+static const uint32_t k_sha256[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+};
+
+#define ROR32(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+static void sha256_block(Sha256 *s, const uint8_t *p)
+{
+    uint32_t w[64], a, b, c, d, e, f, g, h;
+    int i;
+    for (i = 0; i < 16; i++) w[i] = (uint32_t)p[i * 4] << 24 | (uint32_t)p[i * 4 + 1] << 16 | (uint32_t)p[i * 4 + 2] << 8 | p[i * 4 + 3];
+    for (i = 16; i < 64; i++) {
+        uint32_t s0 = ROR32(w[i - 15], 7) ^ ROR32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = ROR32(w[i - 2], 17) ^ ROR32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = s->h[0]; b = s->h[1]; c = s->h[2]; d = s->h[3]; e = s->h[4]; f = s->h[5]; g = s->h[6]; h = s->h[7];
+    for (i = 0; i < 64; i++) {
+        uint32_t t1 = h + (ROR32(e, 6) ^ ROR32(e, 11) ^ ROR32(e, 25)) + ((e & f) ^ (~e & g)) + k_sha256[i] + w[i];
+        uint32_t t2 = (ROR32(a, 2) ^ ROR32(a, 13) ^ ROR32(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d; s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += h;
+}
+#undef ROR32
+
+LONG BCryptOpenAlgorithmProvider(BCRYPT_ALG_HANDLE *alg, LPCWSTR id, LPCWSTR impl, ULONG flags)
+{
+    (void)impl; (void)flags;
+    if (!alg || !id || wcscmp(id, BCRYPT_SHA256_ALGORITHM)) return (LONG)0xC00000BBL;   /* STATUS_NOT_SUPPORTED */
+    *alg = (BCRYPT_ALG_HANDLE)(uintptr_t)256;
+    return 0;
+}
+LONG BCryptCloseAlgorithmProvider(BCRYPT_ALG_HANDLE alg, ULONG flags) { (void)alg; (void)flags; return 0; }
+
+LONG BCryptCreateHash(BCRYPT_ALG_HANDLE alg, BCRYPT_HASH_HANDLE *hash, PUCHAR object, ULONG object_size,
+                      PUCHAR secret, ULONG secret_size, ULONG flags)
+{
+    static const uint32_t iv[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+    Sha256 *s;
+    (void)object; (void)object_size; (void)flags;
+    if (!alg || !hash || secret || secret_size) return (LONG)0xC000000DL;   /* STATUS_INVALID_PARAMETER */
+    s = (Sha256 *)calloc(1, sizeof *s);
+    if (!s) return (LONG)0xC0000017L;                                      /* STATUS_NO_MEMORY */
+    memcpy(s->h, iv, sizeof iv);
+    *hash = s;
+    return 0;
+}
+
+LONG BCryptHashData(BCRYPT_HASH_HANDLE hash, PUCHAR data, ULONG size, ULONG flags)
+{
+    Sha256 *s = (Sha256 *)hash;
+    (void)flags;
+    if (!s) return (LONG)0xC0000008L;
+    s->bytes += size;
+    while (size) {
+        size_t take = 64 - s->n < size ? 64 - s->n : size;
+        memcpy(s->buf + s->n, data, take);
+        s->n += take; data += take; size -= (ULONG)take;
+        if (s->n == 64) { sha256_block(s, s->buf); s->n = 0; }
+    }
+    return 0;
+}
+
+LONG BCryptFinishHash(BCRYPT_HASH_HANDLE hash, PUCHAR out, ULONG size, ULONG flags)
+{
+    Sha256 *s = (Sha256 *)hash;
+    uint64_t bits;
+    int i;
+    (void)flags;
+    if (!s || !out || size != 32) return (LONG)0xC000000DL;
+    bits = s->bytes * 8;
+    s->buf[s->n++] = 0x80;
+    if (s->n > 56) { memset(s->buf + s->n, 0, 64 - s->n); sha256_block(s, s->buf); s->n = 0; }
+    memset(s->buf + s->n, 0, 56 - s->n);
+    for (i = 0; i < 8; i++) s->buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
+    sha256_block(s, s->buf);
+    for (i = 0; i < 8; i++) {
+        out[i * 4] = (uint8_t)(s->h[i] >> 24); out[i * 4 + 1] = (uint8_t)(s->h[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(s->h[i] >> 8); out[i * 4 + 3] = (uint8_t)s->h[i];
+    }
+    return 0;
+}
+
+LONG BCryptDestroyHash(BCRYPT_HASH_HANDLE hash) { free(hash); return 0; }

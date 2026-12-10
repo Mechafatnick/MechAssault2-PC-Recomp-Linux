@@ -88,13 +88,11 @@ char *w32_path_resolve(const char *in, char *out, size_t size)
     snprintf(src, sizeof src, "%s", in);
     for (i = 0; src[i]; i++) if (src[i] == '\\') src[i] = '/';
     p = src;
-    /* "Z:/home/..." is Wine's name for "/home/..."; another drive letter means nothing here. */
-    if (((p[0] | 0x20) >= 'a' && (p[0] | 0x20) <= 'z') && p[1] == ':') {
-        p += 2;
-        if (*p != '/') { out[0] = 0; n = 0; }
-    }
     /* \\?\ long-path prefix. */
     if (!strncmp(p, "//?/", 4)) p += 4;
+    /* "Z:/home/..." is Wine's name for "/home/..." and the form this layer hands paths back in
+     * (w32_path_to_windows); any drive letter is taken as the root. */
+    if (((p[0] | 0x20) >= 'a' && (p[0] | 0x20) <= 'z') && p[1] == ':') p += 2;
 
     /* Fast path: the path exists as written. */
     if (access(p, F_OK) == 0) {
@@ -144,10 +142,74 @@ char *w32_path_resolve_w(const wchar_t *in, char *out, size_t size)
     return w32_path_resolve(utf8, out, size);
 }
 
+char *w32_path_to_windows(const char *in, char *out, size_t size)
+{
+    size_t n = 0, i;
+    if (!in || !out || size < 3) return NULL;
+    if (in[0] == '/') { out[0] = 'Z'; out[1] = ':'; n = 2; }
+    for (i = 0; in[i]; i++) {
+        if (n + 1 >= size) { out[n] = 0; return NULL; }
+        out[n++] = in[i] == '/' ? '\\' : in[i];
+    }
+    out[n] = 0;
+    return out;
+}
+
 size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count)
 {
-    int n = MultiByteToWideChar(CP_UTF8, 0, in, -1, out, (int)count);
+    char win[PATH_MAX + 8];
+    int n;
+    if (!w32_path_to_windows(in, win, sizeof win)) return 0;
+    n = MultiByteToWideChar(CP_UTF8, 0, win, -1, out, (int)count);
     return n > 0 ? (size_t)(n - 1) : 0;
+}
+
+/* ---- The C library's path functions, for paths in Windows form (msvc_compat.h routes them here) ---------------- */
+#undef fopen
+#undef remove
+#undef rename
+FILE *ma2_fopen(const char *path, const char *mode)
+{
+    char p[PATH_MAX];
+    char m[16];
+    size_t i, n = 0;
+    if (!path || !mode) { errno = EINVAL; return NULL; }
+    /* MSVC's mode letters: t (text), N, D, T, S, R and the ccs= suffix mean nothing here. */
+    for (i = 0; mode[i] && mode[i] != ',' && n + 1 < sizeof m; i++)
+        if (strchr("rwa+bxe", mode[i])) m[n++] = mode[i];
+    m[n] = 0;
+    if (!w32_path_resolve(path, p, sizeof p)) { errno = ENAMETOOLONG; return NULL; }
+    return fopen(p, m);
+}
+
+FILE *ma2_wfopen(const wchar_t *path, const wchar_t *mode)
+{
+    char p[PATH_MAX], m[16];
+    if (!path || !mode) { errno = EINVAL; return NULL; }
+    if (WideCharToMultiByte(CP_UTF8, 0, path, -1, p, sizeof p, NULL, NULL) <= 0 ||
+        WideCharToMultiByte(CP_UTF8, 0, mode, -1, m, sizeof m, NULL, NULL) <= 0) { errno = EINVAL; return NULL; }
+    return ma2_fopen(p, m);
+}
+
+int ma2_remove(const char *path)
+{
+    char p[PATH_MAX];
+    if (!w32_path_resolve(path, p, sizeof p)) { errno = ENAMETOOLONG; return -1; }
+    return remove(p);
+}
+
+int ma2_rename(const char *from, const char *to)
+{
+    char a[PATH_MAX], b[PATH_MAX];
+    if (!w32_path_resolve(from, a, sizeof a) || !w32_path_resolve(to, b, sizeof b)) { errno = ENAMETOOLONG; return -1; }
+    return rename(a, b);
+}
+
+int ma2_wremove(const wchar_t *path)
+{
+    char p[PATH_MAX];
+    if (!w32_path_resolve_w(path, p, sizeof p)) { errno = EINVAL; return -1; }
+    return remove(p);
 }
 
 static int utf8_from_wide(const wchar_t *w, char *out, size_t size)
@@ -263,6 +325,13 @@ HANDLE CreateFileW(LPCWSTR name, DWORD desired, DWORD share, LPSECURITY_ATTRIBUT
     char utf8[PATH_MAX];
     if (!utf8_from_wide(name, utf8, sizeof utf8)) { SetLastError(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE; }
     return CreateFileA(utf8, desired, share, sa, disp, flags, templ);
+}
+
+HANDLE CreateFile2(LPCWSTR path, DWORD access, DWORD share, DWORD disposition, LPCREATEFILE2_EXTENDED_PARAMETERS ext)
+{
+    DWORD flags = ext ? (ext->dwFileAttributes | ext->dwFileFlags) : FILE_ATTRIBUTE_NORMAL;
+    return CreateFileW(path, access, share, ext ? ext->lpSecurityAttributes : NULL, disposition, flags,
+                       ext ? ext->hTemplateFile : NULL);
 }
 
 HANDLE ReOpenFile(HANDLE h, DWORD desired, DWORD share, DWORD flags)
@@ -544,10 +613,12 @@ DWORD GetFinalPathNameByHandleA(HANDLE h, LPSTR out, DWORD count, DWORD flags)
     size_t n;
     (void)flags;
     if (!path) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+    char win[PATH_MAX + 8];
     if (!realpath(path, real)) snprintf(real, sizeof real, "%s", path);
-    n = strlen(real);
+    if (!w32_path_to_windows(real, win, sizeof win)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return 0; }
+    n = strlen(win);
     if (!out || count <= n) return (DWORD)(n + 1);
-    memcpy(out, real, n + 1);
+    memcpy(out, win, n + 1);
     return (DWORD)n;
 }
 
@@ -557,7 +628,8 @@ DWORD GetFinalPathNameByHandleW(HANDLE h, LPWSTR out, DWORD count, DWORD flags)
     wchar_t wide[PATH_MAX];
     size_t n;
     if (GetFinalPathNameByHandleA(h, utf8, sizeof utf8, flags) == 0) return 0;
-    n = w32_path_to_wide(utf8, wide, PATH_MAX);
+    n = (size_t)MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, PATH_MAX);
+    n = n ? n - 1 : 0;
     if (!out || count <= n) return (DWORD)(n + 1);
     wmemcpy(out, wide, n + 1);
     return (DWORD)n;
@@ -852,8 +924,8 @@ BOOL GetVolumePathNameW(LPCWSTR path, LPWSTR out, DWORD count)
 {
     (void)path;
     /* One namespace: the root. */
-    if (count < 2) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
-    out[0] = L'/'; out[1] = 0;
+    if (count < 4) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    out[0] = L'Z'; out[1] = L':'; out[2] = L'\\'; out[3] = 0;
     return TRUE;
 }
 
@@ -866,10 +938,14 @@ DWORD GetFullPathNameA(LPCSTR path, DWORD count, LPSTR out, LPSTR *file_part)
     if (!path || !w32_path_resolve(path, p, sizeof p)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     if (p[0] == '/') snprintf(full, sizeof full, "%s", p);
     else { char cwd[PATH_MAX]; if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0; snprintf(full, sizeof full, "%s/%s", cwd, p); }
-    n = strlen(full);
-    if (!out || count <= n) return (DWORD)(n + 1);
-    memcpy(out, full, n + 1);
-    if (file_part) { char *s = strrchr(out, '/'); *file_part = s ? s + 1 : out; }
+    {
+        char win[PATH_MAX + 8];
+        if (!w32_path_to_windows(full, win, sizeof win)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return 0; }
+        n = strlen(win);
+        if (!out || count <= n) return (DWORD)(n + 1);
+        memcpy(out, win, n + 1);
+    }
+    if (file_part) { char *s = strrchr(out, '\\'); *file_part = s ? s + 1 : out; }
     return (DWORD)n;
 }
 
@@ -879,10 +955,11 @@ DWORD GetFullPathNameW(LPCWSTR path, DWORD count, LPWSTR out, LPWSTR *file_part)
     wchar_t wide[PATH_MAX];
     size_t n;
     if (!utf8_from_wide(path, p, sizeof p) || !GetFullPathNameA(p, sizeof full, full, NULL)) return 0;
-    n = w32_path_to_wide(full, wide, PATH_MAX);
+    n = (size_t)MultiByteToWideChar(CP_UTF8, 0, full, -1, wide, PATH_MAX);
+    n = n ? n - 1 : 0;
     if (!out || count <= n) return (DWORD)(n + 1);
     wmemcpy(out, wide, n + 1);
-    if (file_part) { wchar_t *s = wcsrchr(out, L'/'); *file_part = s ? s + 1 : out; }
+    if (file_part) { wchar_t *s = wcsrchr(out, L'\\'); *file_part = s ? s + 1 : out; }
     return (DWORD)n;
 }
 

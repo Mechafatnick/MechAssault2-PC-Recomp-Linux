@@ -48,6 +48,12 @@ if(NOT MA2_DXVK_INCLUDE)
     message(FATAL_ERROR "Set MA2_DXVK_INCLUDE to DXVK's include/native (git clone https://github.com/doitsujin/dxvk)")
 endif()
 include_directories(AFTER "${MA2_DXVK_INCLUDE}/windows" "${MA2_DXVK_INCLUDE}/directx" "${MA2_DXVK_INCLUDE}")
+# SDL3: the window, input and gamepads under the Windows code (platform/linux/win32_host_window.c).
+find_package(SDL3 CONFIG QUIET)
+if(SDL3_FOUND)
+    get_target_property(_ma2_sdl3_inc SDL3::Headers INTERFACE_INCLUDE_DIRECTORIES)
+    include_directories(AFTER ${_ma2_sdl3_inc})
+endif()
 include_directories(
     "${RT}/include" "${RT}/src" "${RT}/src/platform" "${RT}/src/kernel" "${RT}/src/d3d" "${RT}/src/audio"
     "${RT}/src/apu" "${RT}/src/apu/libsamplerate" "${RT}/src/nv2a" "${RT}/src/usb" "${RT}/src/input"
@@ -59,7 +65,8 @@ include_directories(
 # renderer (plans: DXVK-native). pc_cpu_topo.c is compiled inside main.c.
 set(RUNTIME_SOURCES
     src/platform/pc_frontend.c src/platform/win32_compat.c
-    src/platform/linux/win32_host.c src/platform/linux/win32_host_sys.c
+    src/platform/linux/win32_host.c src/platform/linux/win32_host_sys.c src/platform/linux/win32_host_window.c
+    src/platform/linux/win32_host_seh.c
     src/kernel/kernel_path.c src/kernel/kernel_pool.c src/kernel/kernel_rtl.c src/kernel/kernel_memory.c
     src/kernel/kernel_file.c src/kernel/kernel_thread.c src/kernel/kernel_sync.c src/kernel/kernel_hal.c
     src/kernel/kernel_xbox.c src/kernel/kernel_ob.c src/kernel/kernel_io.c src/kernel/kernel_crypto.c
@@ -79,9 +86,15 @@ set(RUNTIME_SOURCES
     src/nv2a/nv2a_core.c src/nv2a/nv2a_pgraph_d3d11.c src/nv2a/nv2a_pb_replay.c src/nv2a/nv2a_mmio_hook.c
     src/nv2a/nv2a_pb_test.c
     src/usb/ohci.c src/usb/usb_gamepad.c
-    src/input/xinput_device.c
+    src/input/xinput_device.c src/input/sdl_pads.c
     src/video/video_player.c src/video/video_pump.c src/video/fb_present.c)
 list(TRANSFORM RUNTIME_SOURCES PREPEND "${RT}/")
+# libsamplerate is its own library in the Windows build, with these definitions (apu/libsamplerate/CMakeLists.txt).
+set_source_files_properties(
+    "${RT}/src/apu/libsamplerate/samplerate.c" "${RT}/src/apu/libsamplerate/src_sinc.c"
+    "${RT}/src/apu/libsamplerate/src_linear.c" "${RT}/src/apu/libsamplerate/src_zoh.c"
+    PROPERTIES COMPILE_DEFINITIONS
+    "ENABLE_SINC_FAST_CONVERTER;HAVE_STDBOOL_H;CPU_CLIPS_NEGATIVE=0;CPU_CLIPS_POSITIVE=0;PACKAGE=\"libsamplerate\";VERSION=\"0.2.2\"")
 add_library(ma2_runtime OBJECT ${RUNTIME_SOURCES})
 target_include_directories(ma2_runtime PRIVATE "${RT}/src/kernel/vendor/directxtex")
 

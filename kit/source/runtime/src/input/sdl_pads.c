@@ -46,6 +46,14 @@ static LONGLONG sdlp_us(void)
 
 static int sdlp_load(void)
 {
+#if defined(MA2_LINUX)
+    /* Linux: the system's SDL3 (the window and the Xbox pads' XInput use it already). */
+    sdlp_dll = LoadLibraryA("libSDL3.so.0");
+    if (!sdlp_dll) {
+        fprintf(stderr, "[PC-INPUT] libSDL3.so.0 did not load: Xbox (XInput) controllers only\n");
+        return 0;
+    }
+#else
     wchar_t path[MAX_PATH + 16];
     DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
     wchar_t *slash;
@@ -63,6 +71,7 @@ static int sdlp_load(void)
         fprintf(stderr, "[PC-INPUT] SDL3.dll did not load (error %lu): Xbox (XInput) controllers only\n", GetLastError());
         return 0;
     }
+#endif
 #define X(ret, name, args) \
     p##name = (name##_fn)(void (*)(void))GetProcAddress(sdlp_dll, #name); \
     if (!p##name) { \

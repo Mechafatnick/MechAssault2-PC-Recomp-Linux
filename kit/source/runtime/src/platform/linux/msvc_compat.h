@@ -33,6 +33,44 @@
 #include <x86intrin.h>
 #include <cpuid.h>
 
+/* ---- The C library's path functions take Windows paths (platform/linux/win32_host.c) -------------------------- */
+/* The Windows code builds paths from GetModuleFileName and the known folders, which come back in Windows form
+ * ("Z:\home\..."); these resolve them as CreateFile does. Paths already in Linux form pass through unchanged. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+FILE *ma2_fopen(const char *path, const char *mode);
+FILE *ma2_wfopen(const wchar_t *path, const wchar_t *mode);
+int   ma2_remove(const char *path);
+int   ma2_wremove(const wchar_t *path);
+int   ma2_rename(const char *from, const char *to);
+#ifdef __cplusplus
+}
+namespace std { using ::ma2_fopen; using ::ma2_remove; using ::ma2_rename; }
+#endif
+#define fopen    ma2_fopen
+#define _wfopen  ma2_wfopen
+#define remove   ma2_remove
+#define _wremove ma2_wremove
+#define rename   ma2_rename
+
+/* ---- Calling conventions: one convention on x86-64 ------------------------------------------------------------ */
+#ifndef __cdecl
+#define __cdecl
+#endif
+#ifndef __stdcall
+#define __stdcall
+#endif
+#ifndef __fastcall
+#define __fastcall
+#endif
+#ifndef __thiscall
+#define __thiscall
+#endif
+#ifndef __vectorcall
+#define __vectorcall
+#endif
+
 /* ---- __declspec ---------------------------------------------------------------------------------------------- */
 #define __declspec(x)               MA2_DECLSPEC_##x
 #define MA2_DECLSPEC_thread         __thread

@@ -279,6 +279,7 @@ DWORD  GetFileSize(HANDLE h, LPDWORD high);
 BOOL   GetFileSizeEx(HANDLE h, PLARGE_INTEGER size);
 BOOL   FlushFileBuffers(HANDLE h);
 
+#if !defined(MA2_LINUX)   /* MechAssault 2's port: the window, keys and XInput are linux/win32_host_window.h's */
 /* ---- Keyboard + window helpers (stubs on POSIX) --------------------- */
 SHORT GetAsyncKeyState(int vKey);
 HWND  FindWindowA(LPCSTR className, LPCSTR windowName);
@@ -382,6 +383,7 @@ DWORD XInputGetState(DWORD idx, XINPUT_STATE *state);
 #define XINPUT_GAMEPAD_B              0x2000
 #define XINPUT_GAMEPAD_X              0x4000
 #define XINPUT_GAMEPAD_Y              0x8000
+#endif /* !MA2_LINUX */
 int   MultiByteToWideChar(UINT cp, DWORD flags, LPCSTR mb, int mbCount,
                           LPWSTR wide, int wideCount);
 int   WideCharToMultiByte(UINT cp, DWORD flags, LPCWSTR wide, int wideCount,
@@ -608,6 +610,12 @@ static inline MMRESULT waveOutClose(HWAVEOUT h) { (void)h; return MMSYSERR_NOERR
 
 #ifdef __cplusplus
 }
+#endif
+
+#if defined(MA2_LINUX)
+/* MechAssault 2's port: the rest of the Win32 its PC layer uses (files, system, the window and input). */
+#include "linux/win32_host.h"
+#include "linux/win32_host_window.h"
 #endif
 
 #endif /* !_WIN32 */

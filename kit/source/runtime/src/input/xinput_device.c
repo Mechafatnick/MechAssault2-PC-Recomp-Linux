@@ -20,7 +20,7 @@
 #include <stdio.h>
 
 /* ======================================================================== */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)   /* MA2_LINUX: XInput and the mouse through platform/linux */
 /* ====================  XInput backend  ================================== */
 /* ======================================================================== */
 
@@ -1403,7 +1403,7 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
 
 #endif /* _WIN32 */
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(MA2_LINUX)
 void xbox_InputReadMouse(XBOX_INPUT_STATE *state,double elapsed_seconds)
 {(void)state;(void)elapsed_seconds;}
 BOOL xbox_InputReadMouseAxes(float *x,float *y,double elapsed_seconds)

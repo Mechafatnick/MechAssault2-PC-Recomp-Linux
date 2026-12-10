@@ -24,7 +24,10 @@ extern "C" {
  * about to be created). Returns out, or NULL when it does not fit. */
 char *w32_path_resolve(const char *in, char *out, size_t size);
 char *w32_path_resolve_w(const wchar_t *in, char *out, size_t size);
-/* A Linux path -> the wide form the Windows code expects back (GetModuleFileNameW, GetFinalPathNameByHandleW). */
+/* A Linux path -> the Windows form handed back to the Windows code (GetModuleFileName, GetFullPathName, known
+ * folders...): "/home/<user>/ma2" becomes "Z:\\home\\<user>\\ma2", as under Wine, so code that splits paths at '\\' or
+ * looks for a drive works unchanged, and w32_path_resolve takes it straight back. */
+char *w32_path_to_windows(const char *in, char *out, size_t size);
 size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 
 /* ---- Error codes and constants the PC layer uses -------------------------------------------------------------- */
@@ -64,6 +67,18 @@ size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 #define SUCCEEDED(hr) (((HRESULT)(hr)) >= 0)
 #define FAILED(hr)    (((HRESULT)(hr)) < 0)
 #endif
+#ifndef E_UNEXPECTED
+#define E_UNEXPECTED   ((HRESULT)0x8000FFFFL)
+#endif
+#ifndef E_ABORT
+#define E_ABORT        ((HRESULT)0x80004004L)
+#endif
+#ifndef E_ACCESSDENIED
+#define E_ACCESSDENIED ((HRESULT)0x80070005L)
+#endif
+#ifndef E_HANDLE
+#define E_HANDLE       ((HRESULT)0x80070006L)
+#endif
 
 #define MB_ERR_INVALID_CHARS          0x00000008u
 #define WC_ERR_INVALID_CHARS          0x00000080u
@@ -102,6 +117,12 @@ size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 #define STILL_ACTIVE                  259u
 
 /* ---- Files --------------------------------------------------------------------------------------------------- */
+/* CreateFileA/W are win32_compat.h's declarations (win32_host.c's definitions). */
+typedef struct _CREATEFILE2_EXTENDED_PARAMETERS {
+    DWORD dwSize, dwFileAttributes, dwFileFlags, dwSecurityQosFlags; LPSECURITY_ATTRIBUTES lpSecurityAttributes;
+    HANDLE hTemplateFile;
+} CREATEFILE2_EXTENDED_PARAMETERS, *LPCREATEFILE2_EXTENDED_PARAMETERS;
+HANDLE CreateFile2(LPCWSTR path, DWORD access, DWORD share, DWORD disposition, LPCREATEFILE2_EXTENDED_PARAMETERS ext);
 #define FILE_BEGIN                    0u
 #define FILE_CURRENT                  1u
 #define FILE_END                      2u
@@ -496,6 +517,7 @@ HRESULT CoCreateInstance(REFCLSID clsid, LPUNKNOWN outer, DWORD ctx, REFIID iid,
 #define SW_SHOWNA          8
 #define SW_RESTORE         9
 #define SW_SHOWDEFAULT     10
+#define SW_FORCEMINIMIZE   11
 HINSTANCE ShellExecuteA(HWND w, LPCSTR op, LPCSTR file, LPCSTR params, LPCSTR dir, INT show);
 HINSTANCE ShellExecuteW(HWND w, LPCWSTR op, LPCWSTR file, LPCWSTR params, LPCWSTR dir, INT show);
 UINT   GetWindowsDirectoryA(LPSTR out, UINT size);
@@ -504,6 +526,101 @@ UINT   GetSystemDirectoryW(LPWSTR out, UINT size);
 /* ---- Debugging ----------------------------------------------------------------------------------------------- */
 BOOL   IsDebuggerPresent(void);
 VOID   DebugBreak(void);
+
+/* ---- Exceptions (win32_host_seh.c) -----------------------------------------------------------------------------
+ * Vectored exception handlers run from the signal a fault raises (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP), with
+ * the x64 CONTEXT filled from the signal's registers and written back when a handler continues execution: the MMIO
+ * traps, the single-step watchpoints and the crash report work as on Windows. Debug registers cannot be set from a
+ * signal: writes to Dr0-Dr7 are ignored. */
+#define EXCEPTION_BREAKPOINT          0x80000003u
+#define EXCEPTION_DATATYPE_MISALIGNMENT 0x80000002u
+#define EXCEPTION_INT_OVERFLOW        0xC0000095u
+#define EXCEPTION_PRIV_INSTRUCTION    0xC0000096u
+#define EXCEPTION_IN_PAGE_ERROR       0xC0000006u
+#define EXCEPTION_NONCONTINUABLE      0x1u
+typedef LONG (WINAPI *PTOP_LEVEL_EXCEPTION_FILTER)(struct _EXCEPTION_POINTERS *info);
+typedef PTOP_LEVEL_EXCEPTION_FILTER LPTOP_LEVEL_EXCEPTION_FILTER;
+LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER filter);
+LONG   UnhandledExceptionFilter(struct _EXCEPTION_POINTERS *info);
+PVOID  AddVectoredContinueHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER handler);
+ULONG  RemoveVectoredContinueHandler(PVOID handle);
+VOID   RtlCaptureContext(PCONTEXT context);
+USHORT RtlCaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash);
+BOOL   SetThreadStackGuarantee(PULONG size);
+/* Another thread's registers are not readable here: these fail, and the samplers that use them stop. */
+BOOL   GetThreadContext(HANDLE thread, LPCONTEXT context);
+BOOL   SetThreadContext(HANDLE thread, const CONTEXT *context);
+typedef struct _RUNTIME_FUNCTION { DWORD BeginAddress, EndAddress, UnwindData; } RUNTIME_FUNCTION, *PRUNTIME_FUNCTION;
+#define UNW_FLAG_NHANDLER 0x0
+PRUNTIME_FUNCTION RtlLookupFunctionEntry(DWORD64 pc, PDWORD64 image_base, PVOID history);
+PVOID  RtlVirtualUnwind(DWORD type, DWORD64 image_base, DWORD64 pc, PRUNTIME_FUNCTION fn, PCONTEXT context,
+                        PVOID *handler_data, PDWORD64 establisher, PVOID pointers);
+
+/* Toolhelp: no snapshots (INVALID_HANDLE_VALUE); the callers are diagnostics that check for it. */
+#define TH32CS_SNAPPROCESS 0x00000002u
+#define TH32CS_SNAPTHREAD  0x00000004u
+#define TH32CS_SNAPMODULE  0x00000008u
+typedef struct tagTHREADENTRY32 {
+    DWORD dwSize, cntUsage, th32ThreadID, th32OwnerProcessID; LONG tpBasePri, tpDeltaPri; DWORD dwFlags;
+} THREADENTRY32, *PTHREADENTRY32, *LPTHREADENTRY32;
+HANDLE CreateToolhelp32Snapshot(DWORD flags, DWORD pid);
+BOOL   Thread32First(HANDLE snap, LPTHREADENTRY32 entry);
+BOOL   Thread32Next(HANDLE snap, LPTHREADENTRY32 entry);
+
+/* PE image headers, for code that measures its own image (only under diagnostic switches; on Linux the module is an
+ * ELF image and these are not read). */
+typedef struct _IMAGE_DOS_HEADER {
+    WORD e_magic, e_cblp, e_cp, e_crlc, e_cparhdr, e_minalloc, e_maxalloc, e_ss, e_sp, e_csum, e_ip, e_cs, e_lfarlc,
+         e_ovno, e_res[4], e_oemid, e_oeminfo, e_res2[10];
+    LONG e_lfanew;
+} IMAGE_DOS_HEADER, *PIMAGE_DOS_HEADER;
+typedef struct _IMAGE_FILE_HEADER {
+    WORD Machine, NumberOfSections; DWORD TimeDateStamp, PointerToSymbolTable, NumberOfSymbols;
+    WORD SizeOfOptionalHeader, Characteristics;
+} IMAGE_FILE_HEADER;
+typedef struct _IMAGE_DATA_DIRECTORY { DWORD VirtualAddress, Size; } IMAGE_DATA_DIRECTORY;
+typedef struct _IMAGE_OPTIONAL_HEADER64 {
+    WORD Magic; BYTE MajorLinkerVersion, MinorLinkerVersion; DWORD SizeOfCode, SizeOfInitializedData,
+    SizeOfUninitializedData, AddressOfEntryPoint, BaseOfCode; uint64_t ImageBase; DWORD SectionAlignment,
+    FileAlignment; WORD MajorOperatingSystemVersion, MinorOperatingSystemVersion, MajorImageVersion,
+    MinorImageVersion, MajorSubsystemVersion, MinorSubsystemVersion; DWORD Win32VersionValue, SizeOfImage,
+    SizeOfHeaders, CheckSum; WORD Subsystem, DllCharacteristics; uint64_t SizeOfStackReserve, SizeOfStackCommit,
+    SizeOfHeapReserve, SizeOfHeapCommit; DWORD LoaderFlags, NumberOfRvaAndSizes; IMAGE_DATA_DIRECTORY DataDirectory[16];
+} IMAGE_OPTIONAL_HEADER64;
+typedef struct _IMAGE_NT_HEADERS64 {
+    DWORD Signature; IMAGE_FILE_HEADER FileHeader; IMAGE_OPTIONAL_HEADER64 OptionalHeader;
+} IMAGE_NT_HEADERS64, IMAGE_NT_HEADERS, *PIMAGE_NT_HEADERS;
+
+/* bcrypt: SHA-256 hashing (the texture pack's content hashes). */
+typedef void *BCRYPT_ALG_HANDLE, *BCRYPT_HASH_HANDLE;
+#define BCRYPT_SHA256_ALGORITHM L"SHA256"
+LONG   BCryptOpenAlgorithmProvider(BCRYPT_ALG_HANDLE *alg, LPCWSTR id, LPCWSTR impl, ULONG flags);
+LONG   BCryptCloseAlgorithmProvider(BCRYPT_ALG_HANDLE alg, ULONG flags);
+LONG   BCryptCreateHash(BCRYPT_ALG_HANDLE alg, BCRYPT_HASH_HANDLE *hash, PUCHAR object, ULONG object_size,
+                        PUCHAR secret, ULONG secret_size, ULONG flags);
+LONG   BCryptHashData(BCRYPT_HASH_HANDLE hash, PUCHAR data, ULONG size, ULONG flags);
+LONG   BCryptFinishHash(BCRYPT_HASH_HANDLE hash, PUCHAR out, ULONG size, ULONG flags);
+LONG   BCryptDestroyHash(BCRYPT_HASH_HANDLE hash);
+
+/* dbghelp: symbols from the dynamic symbol table (dladdr), no minidumps. */
+typedef struct _SYMBOL_INFO {
+    ULONG SizeOfStruct, TypeIndex; uint64_t Reserved[2]; ULONG Index, Size; uint64_t ModBase; ULONG Flags;
+    uint64_t Value, Address; ULONG Register, Scope, Tag, NameLen, MaxNameLen; CHAR Name[1];
+} SYMBOL_INFO, *PSYMBOL_INFO;
+#define SYMOPT_UNDNAME        0x00000002u
+#define SYMOPT_DEFERRED_LOADS 0x00000004u
+#define SYMOPT_LOAD_LINES     0x00000010u
+DWORD  SymSetOptions(DWORD options);
+BOOL   SymInitialize(HANDLE process, PCSTR search_path, BOOL invade);
+BOOL   SymCleanup(HANDLE process);
+BOOL   SymFromAddr(HANDLE process, DWORD64 address, PDWORD64 displacement, PSYMBOL_INFO symbol);
+typedef enum _MINIDUMP_TYPE { MiniDumpNormal = 0, MiniDumpWithDataSegs = 1, MiniDumpWithFullMemory = 2,
+                              MiniDumpWithHandleData = 4, MiniDumpWithThreadInfo = 0x1000 } MINIDUMP_TYPE;
+typedef struct _MINIDUMP_EXCEPTION_INFORMATION {
+    DWORD ThreadId; struct _EXCEPTION_POINTERS *ExceptionPointers; BOOL ClientPointers;
+} MINIDUMP_EXCEPTION_INFORMATION, *PMINIDUMP_EXCEPTION_INFORMATION;
+BOOL   MiniDumpWriteDump(HANDLE process, DWORD pid, HANDLE file, MINIDUMP_TYPE type,
+                         PMINIDUMP_EXCEPTION_INFORMATION exception, PVOID user_stream, PVOID callback);
 
 #ifdef __cplusplus
 }
