@@ -2141,6 +2141,14 @@ const char *xbox_MemoryLayoutBlocker(void)
 
 #ifdef _WIN32
 #define LAYOUT_HOLD_RELEASE(lo, size) layout_hold_release((uintptr_t)(lo), (uintptr_t)(lo) + (uintptr_t)(size))
+#elif defined(MA2_LINUX)
+/* Linux: the span reserved below covers every guest window; each one hands back its slice just before it is mapped. */
+static void layout_span_release(uintptr_t lo, size_t size)
+{
+    if (g_span_base && lo >= (uintptr_t)g_span_base && lo + size <= (uintptr_t)g_span_base + g_span_size)
+        VirtualFree((LPVOID)lo, size, MEM_RELEASE);
+}
+#define LAYOUT_HOLD_RELEASE(lo, size) layout_span_release((uintptr_t)(lo), (size_t)(size))
 #else
 #define LAYOUT_HOLD_RELEASE(lo, size) ((void)0)
 #endif
@@ -2237,6 +2245,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          * this on Windows needs placeholder reservations (VirtualAlloc2). */
 #ifndef _WIN32
         g_span_size = g_memory_size * (size_t)(1 + XBOX_NUM_MIRRORS);
+#if defined(MA2_LINUX)
+        /* Linux places a mapping the OS chooses just below the ones made before it, so the guest windows above the
+         * mirrors (contiguous 0x80000000, tiled 0xF0000000, NV2A, MCPX, flash) land on the program's own libraries and
+         * heap. The whole 32-bit guest space is claimed instead, and every window is carved out of it. */
+        if (g_span_size < ((size_t)1 << 32)) g_span_size = (size_t)1 << 32;
+#endif
         g_span_base = VirtualAlloc(NULL, g_span_size, MEM_RESERVE, PAGE_NOACCESS);
         if (g_span_base) {
             VirtualFree(g_span_base, g_memory_size, MEM_RELEASE);
