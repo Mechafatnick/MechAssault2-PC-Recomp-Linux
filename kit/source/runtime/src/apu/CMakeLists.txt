@@ -5,6 +5,9 @@
 # Global/Encode Processors: DSP56300 interpreter and scatter/gather DMA
 
 add_subdirectory(libsamplerate)
+if(MA2_LINUX)
+    target_link_libraries(apu_samplerate PRIVATE ma2_win32_linux)   # its SSE path uses MSVC's <intrin.h>
+endif()
 add_library(xbox_apu STATIC
     apu_core.c
     apu_vp.c
@@ -42,7 +45,7 @@ if(MSVC)
     )
 endif()
 
-if(WIN32)
+if(WIN32 OR MA2_LINUX)
     # xaudio2_8 for XAudio2Create, which apu_xaudio2.c calls directly.
     # It was missing: nothing had ever referenced this library from a linked
     # target, so the archive was built and never pulled in, and the first

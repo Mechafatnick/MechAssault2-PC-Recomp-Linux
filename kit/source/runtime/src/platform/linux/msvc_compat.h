@@ -177,6 +177,22 @@ static __inline__ unsigned long long _umul128(unsigned long long a, unsigned lon
 #define _InterlockedAnd(p, v)                  __atomic_fetch_and((p), (v), __ATOMIC_SEQ_CST)
 #define _InterlockedCompareExchange(p, x, c)   __sync_val_compare_and_swap((p), (c), (x))
 #define _InterlockedCompareExchange64(p, x, c) __sync_val_compare_and_swap((p), (c), (x))
+/* The 64-bit and pointer forms (the 32-bit ones are win32_compat.h's functions). */
+#define InterlockedExchange64(p, v)            __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
+#define InterlockedExchangeAdd64(p, v)         __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedExchangeAdd64(p, v)        __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
+#define InterlockedAdd64(p, v)                 __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
+#define InterlockedIncrement64(p)              __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
+#define InterlockedDecrement64(p)              __atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST)
+#define InterlockedAnd64(p, v)                 __atomic_fetch_and((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedAnd64(p, v)                __atomic_fetch_and((p), (v), __ATOMIC_SEQ_CST)
+#define InterlockedOr64(p, v)                  __atomic_fetch_or((p), (v), __ATOMIC_SEQ_CST)
+#define _InterlockedOr64(p, v)                 __atomic_fetch_or((p), (v), __ATOMIC_SEQ_CST)
+#define InterlockedExchangePointer(p, v)       ((void *)__atomic_exchange_n((void *volatile *)(p), (void *)(v), __ATOMIC_SEQ_CST))
+#define _InterlockedExchangePointer             InterlockedExchangePointer
+#define YieldProcessor()                       _mm_pause()
+#define _lock_file(f)                          flockfile(f)
+#define _unlock_file(f)                        funlockfile(f)
 
 /* ---- CRT: the _s functions and MSVC's names for POSIX ones ------------------------------------------------- */
 #ifndef _TRUNCATE
@@ -476,6 +492,16 @@ unsigned ma2_seh_code(void);
 #define __except(filter) else if ((filter) || 1)
 #define GetExceptionCode() ma2_seh_code()
 #define _exception_code()  ma2_seh_code()
+
+#ifndef __cplusplus
+/* MSVC's <stdlib.h> defines these for C (NOMINMAX only affects <windows.h>'s). */
+#ifndef max
+#define max(a, b) (((a) > (b)) ? (a) : (b))
+#endif
+#ifndef min
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#endif
+#endif
 
 /* ---- SAL annotations (<sal.h>): nothing to the compiler ----------------------------------------------------- */
 #define _In_

@@ -11,11 +11,11 @@
 #include <math.h>
 #include <float.h>
 #include <windows.h>   /* W2: QueryPerformanceCounter for the sliced trav build */
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <io.h>        /* _get_osfhandle: flush the generated graph before its rename */
 #endif
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(MA2_LINUX)
 #include <strings.h>
 #define _strnicmp strncasecmp
 #endif
@@ -1290,12 +1290,12 @@ int ma2_nav_save_text(const Ma2Nav *nv, const wchar_t *path)
 {
     FILE *f;
     int i, e;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
     wchar_t tmp[MAX_PATH + 32];
     int ok;
 #endif
     if (!nv || !path) return 0;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
     if (_snwprintf_s(tmp, MAX_PATH + 32, _TRUNCATE, L"%ls.%lu.tmp", path, (unsigned long)GetCurrentProcessId()) <= 0) return 0;
     f = _wfopen(tmp, L"wb");
 #else
@@ -1316,7 +1316,7 @@ int ma2_nav_save_text(const Ma2Nav *nv, const wchar_t *path)
             fprintf(f, " = %d\r\n", nv->id[nv->adj[e]]);
     }
     fprintf(f, "\r\n[Quadrants]\r\n");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
     ok = !ferror(f) && fflush(f) == 0 && FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));
     ok = fclose(f) == 0 && ok;
     if (ok) ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;

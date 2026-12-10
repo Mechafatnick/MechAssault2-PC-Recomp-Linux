@@ -28,7 +28,7 @@
 
 #include <stdint.h>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <windows.h>
 
 /* Service one register access. dev is passed straight back to the callbacks. */

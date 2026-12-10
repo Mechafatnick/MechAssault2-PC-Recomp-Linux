@@ -36,7 +36,7 @@ void apu_guest_write32(uint32_t address,uint32_t value)
 /* The MMIO hook is a Win32-VEH x86-64 instruction decoder. On Linux the
  * equivalent goes through sigaction + ucontext_t (Stage 2 / main.c). For
  * now the whole body is Windows-only so apu_emu links on Debian. */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <windows.h>
 
 /* APU MMIO base in Xbox VA space */

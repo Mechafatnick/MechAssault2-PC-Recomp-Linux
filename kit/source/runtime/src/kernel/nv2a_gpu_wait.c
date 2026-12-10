@@ -1,5 +1,5 @@
 #include "nv2a_gpu_wait.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <windows.h>
 #include <stdlib.h>
 

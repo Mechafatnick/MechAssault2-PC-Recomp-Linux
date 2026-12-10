@@ -3,7 +3,7 @@
  * programs only after a complete compilation; 1.2.5: the shader objects
  * themselves are created off the render thread (device calls are free-threaded):
  * level pre-creation and the compile workers make them, the renderer takes them. */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #define COBJMACROS
 #include "nv2a_shader_cache.h"
 #include "../platform/pc_cpu_topo.h"   /* T2-0: thread roles */

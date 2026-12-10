@@ -10,7 +10,7 @@
 const char *xbox_log_path(const char *path, char *out, size_t size);
 const char *xbox_log_pathw(const wchar_t *path, char *out, size_t size);
 void xbox_log_redact(char *text, size_t size);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #ifndef COBJMACROS
 #define COBJMACROS
 #endif
@@ -28,7 +28,7 @@ static NV_GPU_PERF_TLS int s_cpu_enabled = -1;
 static NV_GPU_PERF_TLS struct {
     Nv2aCpuSnapshot interval;
     uint64_t program_serial, program_hash;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     LARGE_INTEGER frequency;
 #endif
 } s_cpu;
@@ -42,7 +42,7 @@ int nv2a_gpu_cpu_enabled(void)
 double nv2a_gpu_cpu_begin(void)
 {
     if(!nv2a_gpu_cpu_enabled())return 0;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     LARGE_INTEGER now;
     if(!s_cpu.frequency.QuadPart && !QueryPerformanceFrequency(&s_cpu.frequency))return 0;
     if(!QueryPerformanceCounter(&now))return 0;
@@ -75,7 +75,7 @@ void nv2a_gpu_cpu_take(Nv2aCpuSnapshot *out)
 {
     if(!out)return;
     *out=s_cpu.interval;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     out->owner_thread=GetCurrentThreadId();
 #endif
     memset(s_cpu.interval.phases,0,sizeof(s_cpu.interval.phases));
@@ -93,7 +93,7 @@ int nv2a_gpu_cpu_program_since(uint64_t before_serial,uint64_t *hash)
     return 1;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 static void cpu_draw_completed(void)
 {
     if(s_cpu_enabled>0){s_cpu.interval.draw_serial++;s_cpu.program_serial=0;}
@@ -105,7 +105,7 @@ static void cpu_program_completed(uint64_t before_serial,uint64_t hash)
     }
 }
 #endif
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #define COBJMACROS
 #include <windows.h>
 #include <d3d11_1.h>

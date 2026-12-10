@@ -23,6 +23,15 @@ get_filename_component(XBOXRECOMP_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOL
 if(WIN32)
     add_library(platform STATIC pc_frontend.c)
     target_include_directories(platform PUBLIC ${XBOXRECOMP_SRC_DIR})
+elseif(MA2_LINUX)
+    # The Windows code's platform on Linux (linux/linux.cmake): the toolkit's POSIX primitives and this port's
+    # files, system, window and input, audio and exception layers.
+    add_library(platform STATIC win32_compat.c pc_frontend.c
+        linux/win32_host.c linux/win32_host_sys.c linux/win32_host_window.c linux/win32_host_seh.c
+        linux/win32_host_audio.c)
+    target_include_directories(platform PUBLIC ${XBOXRECOMP_SRC_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(platform PUBLIC ma2_win32_linux)
+    target_link_libraries(ma2_d3dcompiler PUBLIC platform)
 else()
     add_library(platform STATIC win32_compat.c pc_frontend.c)
     target_include_directories(platform PUBLIC

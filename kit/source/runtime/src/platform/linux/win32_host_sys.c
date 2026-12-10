@@ -1069,3 +1069,67 @@ BOOL K32GetProcessMemoryInfo(HANDLE process, PPROCESS_MEMORY_COUNTERS c, DWORD s
     if (size >= sizeof(PROCESS_MEMORY_COUNTERS_EX)) ((PROCESS_MEMORY_COUNTERS_EX *)c)->PrivateUsage = c->PagefileUsage;
     return TRUE;
 }
+
+/* ---- Synchronization ------------------------------------------------------------------------------------------- */
+/* INIT_ONCE.Ptr: NULL not started, (void *)1 done (as InitOnceExecuteOnce leaves it), (void *)2 being initialized. */
+static pthread_mutex_t s_once_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_once_cv = PTHREAD_COND_INITIALIZER;
+
+BOOL InitOnceBeginInitialize(LPINIT_ONCE once, DWORD flags, PBOOL pending, LPVOID *context)
+{
+    if (!once || !pending) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (context) *context = NULL;
+    if (__atomic_load_n(&once->Ptr, __ATOMIC_ACQUIRE) == (PVOID)1) { *pending = FALSE; return TRUE; }
+    if (flags & INIT_ONCE_CHECK_ONLY) { SetLastError(ERROR_GEN_FAILURE); return FALSE; }
+    pthread_mutex_lock(&s_once_mx);
+    while (once->Ptr == (PVOID)2) pthread_cond_wait(&s_once_cv, &s_once_mx);
+    if (once->Ptr == (PVOID)1) *pending = FALSE;
+    else { once->Ptr = (PVOID)2; *pending = TRUE; }
+    pthread_mutex_unlock(&s_once_mx);
+    return TRUE;
+}
+
+BOOL InitOnceComplete(LPINIT_ONCE once, DWORD flags, LPVOID context)
+{
+    (void)context;
+    if (!once) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    pthread_mutex_lock(&s_once_mx);
+    __atomic_store_n(&once->Ptr, (flags & INIT_ONCE_INIT_FAILED) ? NULL : (PVOID)1, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&s_once_cv);
+    pthread_mutex_unlock(&s_once_mx);
+    return TRUE;
+}
+
+BOOL InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD spin, DWORD flags)
+{
+    (void)flags;
+    InitializeCriticalSectionAndSpinCount(cs, spin);
+    return TRUE;
+}
+
+/* A waitable timer's resolution is the host's (nanosleep) whatever is asked. */
+HANDLE CreateWaitableTimerExW(LPSECURITY_ATTRIBUTES sa, LPCWSTR name, DWORD flags, DWORD access)
+{
+    (void)access;
+    return CreateWaitableTimerW(sa, (flags & CREATE_WAITABLE_TIMER_MANUAL_RESET) != 0, name);
+}
+
+/* ---- The shell: a folder and its parents ------------------------------------------------------------------------ */
+int SHCreateDirectoryExA(HWND w, LPCSTR path, const SECURITY_ATTRIBUTES *sa)
+{
+    char p[PATH_MAX];
+    struct stat st;
+    (void)w; (void)sa;
+    if (!path || !w32_path_resolve(path, p, sizeof p)) return ERROR_BAD_PATHNAME;
+    if (stat(p, &st) == 0) return S_ISDIR(st.st_mode) ? ERROR_ALREADY_EXISTS : ERROR_FILE_EXISTS;
+    for (char *s = p + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(p, 0755); *s = '/'; }
+    if (mkdir(p, 0755) != 0 && errno != EEXIST) return (int)w32_error_from_errno(errno);
+    return ERROR_SUCCESS;
+}
+
+int SHCreateDirectoryExW(HWND w, LPCWSTR path, const SECURITY_ATTRIBUTES *sa)
+{
+    char p[PATH_MAX];
+    if (!path || WideCharToMultiByte(CP_UTF8, 0, path, -1, p, sizeof p, NULL, NULL) <= 0) return ERROR_BAD_PATHNAME;
+    return SHCreateDirectoryExA(w, p, sa);
+}

@@ -1,6 +1,6 @@
 #ifndef NV2A_SHADER_CACHE_H
 #define NV2A_SHADER_CACHE_H
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <windows.h>
 #include <d3dcompiler.h>
 #include <stdint.h>

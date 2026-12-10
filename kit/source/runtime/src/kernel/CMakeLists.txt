@@ -47,7 +47,7 @@ target_include_directories(xbox_kernel PUBLIC
     ${XBOXRECOMP_SRC_DIR}
 )
 
-if(WIN32)
+if(WIN32 OR MA2_LINUX)
     target_sources(xbox_kernel PRIVATE nv2a_texture_pack.cpp vendor/directxtex/DDSTextureLoader11.cpp)
     target_compile_features(xbox_kernel PRIVATE cxx_std_17)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/nv2a_gpu.hlsl")

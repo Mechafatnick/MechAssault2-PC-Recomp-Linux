@@ -83,7 +83,7 @@ static void release(NativeMovie *m)
 }
 static int enhanced_handle_path(uint32_t token,int quality,char *out,size_t capacity)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
     WCHAR opened[1024],logical[1024],root[1024];
     if(!xbox_bridge_file_path(token,opened,1024)) {
         fprintf(stderr,"[FMV] source handle=%08X path query failed; original video\n",token);return 0;
@@ -144,7 +144,7 @@ void ma2_bink_opened(uint32_t movie,uint32_t name,uint32_t flags)
     if(!enhanced_name(text,quality,candidate,sizeof(candidate)))return;
     xbox_host_char host[1024];
     if(!xbox_translate_path(candidate,host,1024))return;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
     if(!WideCharToMultiByte(CP_UTF8,0,host,-1,selected,sizeof(selected),NULL,NULL))return;
 #else
     if(strlen(host)>=sizeof(selected))return;

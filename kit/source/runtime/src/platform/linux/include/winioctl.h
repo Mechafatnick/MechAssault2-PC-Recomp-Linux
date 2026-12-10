@@ -11,6 +11,7 @@ typedef struct _STORAGE_PROPERTY_QUERY {
 } STORAGE_PROPERTY_QUERY, *PSTORAGE_PROPERTY_QUERY;
 typedef struct _DEVICE_SEEK_PENALTY_DESCRIPTOR { DWORD Version, Size; BOOLEAN IncursSeekPenalty; } DEVICE_SEEK_PENALTY_DESCRIPTOR;
 #define IOCTL_STORAGE_QUERY_PROPERTY 0x002D1400u
+#define FSCTL_SET_SPARSE             0x000900C4u
 static inline BOOL DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size,
                                    LPDWORD returned, LPVOID overlapped)
 {

@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include "ohci_tick_timer.h"
 #endif
 
@@ -179,7 +179,7 @@ static int s_trace;
  * source through a stale read/modify/write. */
 static void reg_set_bits(volatile uint32_t *word, uint32_t bits)
 {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     InterlockedOr((volatile LONG *)word, (LONG)bits);
 #else
     __atomic_fetch_or(word, bits, __ATOMIC_SEQ_CST);
@@ -187,7 +187,7 @@ static void reg_set_bits(volatile uint32_t *word, uint32_t bits)
 }
 static void reg_clear_bits(volatile uint32_t *word, uint32_t bits)
 {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     InterlockedAnd((volatile LONG *)word, (LONG)~bits);
 #else
     __atomic_fetch_and(word, ~bits, __ATOMIC_SEQ_CST);
@@ -1073,7 +1073,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
     int      held_off_warned = 0;
     unsigned last_ack = 0;
     unsigned first_port = 0, settle = 0;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     OhciTickTimer tick_timer = {0};
 #endif
 
@@ -1095,7 +1095,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
         uint32_t pass_done = 0;     /* this pass's done queue, newest first */
         unsigned elapsed_ms;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
         elapsed_ms = ohci_tick_timer_wait(&tick_timer, OHCI_TICK_MS);
 #else
         Sleep(OHCI_TICK_MS);
@@ -1276,7 +1276,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
         }
         ohci_raise(hc, status);
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     ohci_tick_timer_close(&tick_timer);
 #endif
     return 0;
@@ -1317,7 +1317,7 @@ void xbox_OhciInit(void)
     ohci_reset(&s_hc[0], XBOX_OHCI0_BASE, 0);
     ohci_reset(&s_hc[1], XBOX_OHCI1_BASE, 1);
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     /* The registers have to fault to be answered. The MCPX aperture is mapped
      * as plain committed memory, so both blocks are made inaccessible here and
      * the title's VEH routes the faults back to xbox_OhciHandleMmio.
@@ -1353,7 +1353,7 @@ void xbox_OhciInit(void)
             XBOX_OHCI0_BASE, XBOX_OHCI1_BASE, OHCI_PORTS);
     fflush(stderr);
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     {
         HANDLE th = CreateThread(NULL, 0, ohci_thread, NULL, 0, NULL);
         if (th)
@@ -1381,7 +1381,7 @@ int xbox_OhciOwnsAddress(uint32_t xbox_va)
 
 int xbox_OhciHandleMmio(void *ctx, uint32_t xbox_va)
 {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     OhciController *hc = hc_for(xbox_va);
     int ok;
 

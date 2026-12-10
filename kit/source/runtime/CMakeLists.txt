@@ -24,6 +24,11 @@ add_compile_definitions(
 
 # Option to build examples
 
+# Linux: the same Windows sources over the platform layer of platform/linux (SDL3, DXVK native, vkd3d-shader).
+if(NOT WIN32)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/linux.cmake)
+endif()
+
 # ── Runtime Libraries ─────────────────────────────────────────
 
 # Platform: Win32/NT type vocabulary + POSIX implementation of generic

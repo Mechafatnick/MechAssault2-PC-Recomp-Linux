@@ -2,7 +2,7 @@
 #   _WIN32 -> backed by Direct3D 11 (d3d8_*.c, d3d8_combiners.c, d3d8_vsh.c)
 #   POSIX  -> backed by OpenGL 3.3 core via SDL2 + libepoxy (d3d8_gl.c)
 
-if(WIN32)
+if(WIN32 OR MA2_LINUX)
     add_library(xbox_d3d8 STATIC
         d3d8_device.c
         d3d8_gamma.c
@@ -15,8 +15,10 @@ if(WIN32)
     target_link_libraries(xbox_d3d8 PUBLIC platform d3d11 dxgi dxguid d3dcompiler)
 
     # Offline smoke test for the pure format layer (no D3D11 device needed).
-    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../tests/d3d8_smoke
-                     ${CMAKE_CURRENT_BINARY_DIR}/d3d8_smoke)
+    if(WIN32)
+        add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../tests/d3d8_smoke
+                         ${CMAKE_CURRENT_BINARY_DIR}/d3d8_smoke)
+    endif()
 else()
     add_library(xbox_d3d8 STATIC
         d3d8_gl.c

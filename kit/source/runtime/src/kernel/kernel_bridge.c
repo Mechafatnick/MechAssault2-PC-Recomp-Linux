@@ -702,7 +702,7 @@ static HANDLE bridge_take_handle(uint32_t token);
 enum { SAVE_PROBE_CREATE, SAVE_PROBE_WRITE, SAVE_PROBE_FLUSH, SAVE_PROBE_CLOSE,
        SAVE_PROBE_EOF, SAVE_PROBE_ALLOC, SAVE_PROBE_OPS };
 enum { SAVE_ROOT_PROFILE, SAVE_ROOT_CHECKPOINT, SAVE_ROOT_WRITER, SAVE_ROOT_SAVEQUIT };
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
 enum { SAVE_PROBE_PROFILE, SAVE_PROBE_WDF, SAVE_PROBE_CACHE_WDF,
        SAVE_PROBE_OTHER, SAVE_PROBE_UNKNOWN, SAVE_PROBE_KINDS, SAVE_PROBE_FRAMES=8 };
 typedef struct SaveProbeOp {
@@ -3421,7 +3421,7 @@ BOOL xbox_bridge_file_path(uint32_t token,xbox_host_char *path,DWORD capacity)
 {
     if(!path||!capacity)return FALSE;
     path[0]=0;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
     HANDLE file=bridge_resolve_handle(token);
     if(!file||file==INVALID_HANDLE_VALUE)return FALSE;
     DWORD length=GetFinalPathNameByHandleW(file,path,capacity,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
@@ -5904,6 +5904,19 @@ static void bridge_RtlRip(void)
     g_eax = 0;
 }
 
+/* Guest (Xbox) text is UTF-16. On Windows that is WCHAR; on Linux, where wchar_t (and so WCHAR) is 4 bytes, the
+ * conversions below go through the platform layer's UTF-16 ones (platform/linux/win32_host.h). */
+#if defined(MA2_LINUX)
+typedef uint16_t GUEST_WCHAR;
+#define guest_MultiByteToWideChar w32_MultiByteToUtf16
+#define guest_WideCharToMultiByte w32_Utf16ToMultiByte
+#else
+typedef WCHAR GUEST_WCHAR;
+#define guest_MultiByteToWideChar(cp, f, s, n, d, m) MultiByteToWideChar((cp), (f), (s), (n), (WCHAR *)(d), (m))
+#define guest_WideCharToMultiByte(cp, f, s, n, d, m, dc, u) \
+    WideCharToMultiByte((cp), (f), (const WCHAR *)(s), (n), (d), (m), (dc), (u))
+#endif
+
 /* ── RtlAnsiStringToUnicodeString (ordinal 260, 3 args) ──────────────────
  *
  * NOT a call into xbox_RtlAnsiStringToUnicodeString. That one HeapAllocs on
@@ -5936,7 +5949,7 @@ static void bridge_RtlAnsiStringToUnicodeString(void)
         g_eax = 0xC000000Du;
         return;
     }
-    unicode_bytes = (uint32_t)(s_len + 1) * sizeof(WCHAR);
+    unicode_bytes = (uint32_t)(s_len + 1) * sizeof(GUEST_WCHAR);
 
     d_max = BRIDGE_MEM16(dst_va + 2);
     if (do_alloc) {
@@ -5959,12 +5972,12 @@ static void bridge_RtlAnsiStringToUnicodeString(void)
         }
     }
 
-    result = MultiByteToWideChar(CP_ACP, 0,
+    result = guest_MultiByteToWideChar(CP_ACP, 0,
         (const char*)XBOX_TO_NATIVE(s_buf_va), (int)s_len,
-        (WCHAR*)XBOX_TO_NATIVE(d_buf_va), (int)(unicode_bytes / sizeof(WCHAR)));
+        (GUEST_WCHAR*)XBOX_TO_NATIVE(d_buf_va), (int)(unicode_bytes / sizeof(GUEST_WCHAR)));
     if (result > 0) {
-        BRIDGE_MEM16(dst_va + 0) = (uint16_t)(result * sizeof(WCHAR));
-        ((WCHAR*)XBOX_TO_NATIVE(d_buf_va))[result] = 0;
+        BRIDGE_MEM16(dst_va + 0) = (uint16_t)(result * sizeof(GUEST_WCHAR));
+        ((GUEST_WCHAR*)XBOX_TO_NATIVE(d_buf_va))[result] = 0;
         g_eax = 0;
     } else {
         g_eax = 0xC0000001u;   /* STATUS_UNSUCCESSFUL */
@@ -5992,7 +6005,7 @@ static void bridge_RtlUnicodeStringToAnsiString(void)
         g_eax = 0xC000000Du;
         return;
     }
-    ansi_bytes = s_len / sizeof(WCHAR) + 1;
+    ansi_bytes = s_len / sizeof(GUEST_WCHAR) + 1;
 
     d_max = BRIDGE_MEM16(dst_va + 2);
     if (do_alloc) {
@@ -6015,8 +6028,8 @@ static void bridge_RtlUnicodeStringToAnsiString(void)
         }
     }
 
-    result = WideCharToMultiByte(CP_ACP, 0,
-        (const WCHAR*)XBOX_TO_NATIVE(s_buf_va), (int)(s_len / sizeof(WCHAR)),
+    result = guest_WideCharToMultiByte(CP_ACP, 0,
+        (const GUEST_WCHAR*)XBOX_TO_NATIVE(s_buf_va), (int)(s_len / sizeof(GUEST_WCHAR)),
         (char*)XBOX_TO_NATIVE(d_buf_va), (int)ansi_bytes, NULL, NULL);
     if (result > 0) {
         BRIDGE_MEM16(dst_va + 0) = (uint16_t)result;
@@ -6634,12 +6647,12 @@ static void bridge_RtlMultiByteToUnicodeN(void)
     int chars, result;
 
     if (!uni_va && max_bytes) { g_eax = (uint32_t)STATUS_INVALID_PARAMETER; return; }
-    chars = (int)(max_bytes / sizeof(WCHAR));
-    result = MultiByteToWideChar(CP_ACP, 0,
+    chars = (int)(max_bytes / sizeof(GUEST_WCHAR));
+    result = guest_MultiByteToWideChar(CP_ACP, 0,
         (const char *)XBOX_TO_NATIVE(mb_va), (int)mb_bytes,
-        uni_va ? (WCHAR *)XBOX_TO_NATIVE(uni_va) : NULL, chars);
+        uni_va ? (GUEST_WCHAR *)XBOX_TO_NATIVE(uni_va) : NULL, chars);
     if (bytes_va)
-        BRIDGE_MEM32(bytes_va) = result > 0 ? (uint32_t)(result * sizeof(WCHAR)) : 0;
+        BRIDGE_MEM32(bytes_va) = result > 0 ? (uint32_t)(result * sizeof(GUEST_WCHAR)) : 0;
     g_eax = result > 0 ? 0 : (uint32_t)STATUS_UNSUCCESSFUL;
 }
 
@@ -6652,10 +6665,10 @@ static void bridge_RtlMultiByteToUnicodeSize(void)
     uint32_t mb_bytes = STACK_ARG(2);
     int result;
 
-    result = MultiByteToWideChar(CP_ACP, 0,
+    result = guest_MultiByteToWideChar(CP_ACP, 0,
         (const char *)XBOX_TO_NATIVE(mb_va), (int)mb_bytes, NULL, 0);
     if (bytes_va)
-        BRIDGE_MEM32(bytes_va) = result > 0 ? (uint32_t)(result * sizeof(WCHAR)) : 0;
+        BRIDGE_MEM32(bytes_va) = result > 0 ? (uint32_t)(result * sizeof(GUEST_WCHAR)) : 0;
     g_eax = result > 0 ? 0 : (uint32_t)STATUS_UNSUCCESSFUL;
 }
 
@@ -6671,8 +6684,8 @@ static void bridge_RtlUnicodeToMultiByteN(void)
     int result;
 
     if (!mb_va && max_bytes) { g_eax = (uint32_t)STATUS_INVALID_PARAMETER; return; }
-    result = WideCharToMultiByte(CP_ACP, 0,
-        (const WCHAR *)XBOX_TO_NATIVE(uni_va), (int)(uni_bytes / sizeof(WCHAR)),
+    result = guest_WideCharToMultiByte(CP_ACP, 0,
+        (const GUEST_WCHAR *)XBOX_TO_NATIVE(uni_va), (int)(uni_bytes / sizeof(GUEST_WCHAR)),
         mb_va ? (char *)XBOX_TO_NATIVE(mb_va) : NULL, (int)max_bytes,
         NULL, NULL);
     if (bytes_va)
@@ -6689,8 +6702,8 @@ static void bridge_RtlUnicodeToMultiByteSize(void)
     uint32_t uni_bytes = STACK_ARG(2);
     int result;
 
-    result = WideCharToMultiByte(CP_ACP, 0,
-        (const WCHAR *)XBOX_TO_NATIVE(uni_va), (int)(uni_bytes / sizeof(WCHAR)),
+    result = guest_WideCharToMultiByte(CP_ACP, 0,
+        (const GUEST_WCHAR *)XBOX_TO_NATIVE(uni_va), (int)(uni_bytes / sizeof(GUEST_WCHAR)),
         NULL, 0, NULL, NULL);
     if (bytes_va)
         BRIDGE_MEM32(bytes_va) = result > 0 ? (uint32_t)result : 0;
@@ -6709,7 +6722,7 @@ static void bridge_RtlUpcaseUnicodeToMultiByteN(void)
     uint32_t bytes_va  = STACK_ARG(2);
     uint32_t uni_va    = STACK_ARG(3);
     uint32_t uni_bytes = STACK_ARG(4);
-    uint32_t wc = uni_bytes / sizeof(WCHAR);
+    uint32_t wc = uni_bytes / sizeof(GUEST_WCHAR);
     uint16_t *tmp = NULL;
     int result;
     uint32_t i;
@@ -6725,7 +6738,7 @@ static void bridge_RtlUpcaseUnicodeToMultiByteN(void)
             tmp[wc] = 0;
         }
     }
-    result = WideCharToMultiByte(CP_ACP, 0,
+    result = guest_WideCharToMultiByte(CP_ACP, 0,
         tmp, (int)wc,
         mb_va ? (char *)XBOX_TO_NATIVE(mb_va) : NULL, (int)max_bytes,
         NULL, NULL);

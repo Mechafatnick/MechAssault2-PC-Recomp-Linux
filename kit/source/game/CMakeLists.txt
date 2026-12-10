@@ -10,7 +10,10 @@ cmake_minimum_required(VERSION 3.20)
 #   4. Add any game-specific compile definitions or link libraries
 # ============================================================================
 
-project(mechassault2_recomp C CXX RC)
+project(mechassault2_recomp C CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
 
 # Sources are UTF-8 whatever the PC's code page (as editor/build.cmd). Without it, Windows set to Japanese, Chinese or
 # Korean reads a UTF-8 character as a double-byte one and can swallow a quote or line end (error C2001, report HEOXOW).
@@ -23,17 +26,19 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(WIN32)
 add_executable(mechassault2_launcher WIN32 src/launcher.c src/app.rc)
 set_source_files_properties(src/app.rc PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(mechassault2_launcher PROPERTIES
     OUTPUT_NAME "MechAssault 2"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/launcher")
+endif()
 
 set(CMAKE_C_STANDARD 11)
 # clang-cl (the build under Wine/Proton, linux-proton-121): the MSVC STL from xwin wants a newer clang than LLVM 18
 # (STL1000), and clang 16+ makes MSVC's implicit function declarations (warning C4013) errors. Both stay as MSVC treats
 # them. Never applies to an MSVC build.
-if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     add_compile_definitions(_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
     add_compile_options("$<$<COMPILE_LANGUAGE:C>:/clang:-Wno-error=implicit-function-declaration>")
 endif()
@@ -96,7 +101,6 @@ set(GAME_SOURCES
     # custom scenarios (.ma2map from the Scenario Editor)
     src/scenario/ma2_scenario.c
     src/scenario/ma2_scenario_audio.cpp
-    src/app.rc
     vendor/imgui-1.92.5/imgui.cpp
     vendor/imgui-1.92.5/imgui_draw.cpp
     vendor/imgui-1.92.5/imgui_tables.cpp
@@ -107,6 +111,10 @@ set(GAME_SOURCES
     # src/asset_loader.c
     # src/custom_renderer.c
 )
+
+if(WIN32)
+    list(APPEND GAME_SOURCES src/app.rc)
+endif()
 
 # The recomp pipeline also generates a dispatch header and function declarations.
 # These are included by the generated .c files:
@@ -123,8 +131,10 @@ add_executable(${PROJECT_NAME} WIN32
 # controllers independently; the overlay must not poll XInput on the renderer.
 # MSVC 19.4x hit an internal compiler error (C1001) inlining in chunk 57; the shipped build
 # compiles chunks 57 and 59 without inlining. Keep that: same code, and no ICE on those compilers.
-set_source_files_properties(src/recomp/gen/recomp_0057.c src/recomp/gen/recomp_0059.c
-    PROPERTIES COMPILE_OPTIONS /Ob0)
+if(MSVC)
+    set_source_files_properties(src/recomp/gen/recomp_0057.c src/recomp/gen/recomp_0059.c
+        PROPERTIES COMPILE_OPTIONS /Ob0)
+endif()
 # The PC release links these 27 generated chunks as objects built before pipeline T1-8 switched the XMM helpers
 # to SSE intrinsics (RECOMP_XMM_INTRIN 1, same results). Build them the same way, so the exe matches the release.
 set_property(SOURCE src/recomp/gen/recomp_0002.c src/recomp/gen/recomp_0034.c src/recomp/gen/recomp_0043.c
@@ -142,6 +152,10 @@ set_property(SOURCE vendor/imgui-1.92.5/backends/imgui_impl_win32.cpp
 # Link against the xboxrecomp umbrella target (all 6 runtime libraries)
 target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
 
+if(NOT WIN32)
+    # Linux: the system's FFmpeg (runtime/src/platform/linux/linux.cmake found it).
+    target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::MA2_FFMPEG)
+else()
 set(FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ffmpeg-9.0.2-full_build-shared")
 set_source_files_properties(src/bink_native.c PROPERTIES INCLUDE_DIRECTORIES "${FFMPEG_DIR}/include")
 target_link_libraries(${PROJECT_NAME} PRIVATE
@@ -151,7 +165,9 @@ foreach(dll avcodec-63 avformat-63 avutil-61 swresample-7 swscale-10)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFMPEG_DIR}/bin/${dll}.dll" "${CMAKE_CURRENT_BINARY_DIR}")
 endforeach()
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFMPEG_DIR}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/FFmpeg-GPL-LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFMPEG_DIR}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/FFmpeg-GPL-LICENSE.txt")
+endif()
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui-1.92.5/LICENSE.txt" "${CMAKE_CURRENT_BINARY_DIR}/ImGui-MIT-LICENSE.txt")
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -242,6 +258,6 @@ endif()
 #     VERBOSE_KERNEL_LOG=1
 # )
 # linux-spike-fcommon: MSVC merges C tentative definitions (g_ma2_trace_launcher in two chunks); clang needs -fcommon
-if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     set_property(SOURCE src/recomp/gen/recomp_0021.c src/recomp/gen/recomp_fast_0021.c APPEND PROPERTY COMPILE_OPTIONS /clang:-fcommon)
 endif()

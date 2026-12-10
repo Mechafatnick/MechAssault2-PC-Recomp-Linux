@@ -18,6 +18,14 @@
 #include <wchar.h>
 #include <windows_base.h>       /* DXVK: include/native/windows */
 #include <unknwn.h>
+#ifndef __cplusplus
+/* DXVK's headers are written for C++: THIS and THIS_ are empty, so the C view of every DECLARE_INTERFACE interface
+ * (d3d11shader.h, d3dcompiler.h) would lose its This parameter. In C they are what Windows' objbase.h makes them. */
+#undef THIS_
+#undef THIS
+#define THIS_ INTERFACE *This,
+#define THIS  INTERFACE *This
+#endif
 
 #ifdef __cplusplus
 extern "C" {

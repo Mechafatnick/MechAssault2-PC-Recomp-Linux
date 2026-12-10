@@ -16,16 +16,58 @@ extern "C" ptrdiff_t g_xbox_mem_offset;
 extern "C" uint32_t xbox_HeapAlloc(uint32_t,uint32_t);
 
 static const int defaults[PC_BINDING_COUNT]={VK_RETURN,VK_BACK,VK_SPACE,'F','R','Q','1','2','C','V','A','D','S','W',VK_SHIFT,VK_CONTROL,VK_LBUTTON,VK_RBUTTON};
+/* The game's strings are UTF-16. On Windows wchar_t is too; on Linux it is UTF-32, so text crossing into or out of
+ * guest memory is converted (guest_text, guest_wide_copy). */
+#if defined(MA2_LINUX)
+static std::u16string guest_utf16(const wchar_t *text)
+{
+    std::u16string u;
+    for(;*text;text++) {
+        uint32_t c=(uint32_t)*text;
+        if(c>=0x10000){c-=0x10000;u.push_back((char16_t)(0xD800+(c>>10)));u.push_back((char16_t)(0xDC00+(c&0x3FF)));}
+        else u.push_back((char16_t)c);
+    }
+    return u;
+}
+/* At most limit UTF-16 units from guest address va; *terminated says whether the string ended within them. */
+static std::wstring guest_text(uint32_t va,size_t limit,bool *terminated)
+{
+    const char16_t *p=(const char16_t *)(g_xbox_mem_offset+va);
+    std::wstring w;size_t i=0;
+    for(;i<limit&&p[i];i++) {
+        uint32_t c=p[i];
+        if(c>=0xD800&&c<0xDC00&&i+1<limit&&p[i+1]>=0xDC00&&p[i+1]<0xE000){c=0x10000+((c-0xD800)<<10)+(p[i+1]-0xDC00);i++;}
+        w.push_back((wchar_t)c);
+    }
+    if(terminated)*terminated=i<limit;
+    return w;
+}
+#else
+static std::wstring guest_text(uint32_t va,size_t limit,bool *terminated)
+{
+    const wchar_t *p=(const wchar_t *)(g_xbox_mem_offset+va);
+    size_t length=wcsnlen(p,limit);
+    if(terminated)*terminated=length<limit;
+    return std::wstring(p,length);
+}
+#endif
 extern "C" uint32_t ma2_pc_wide(const wchar_t *text)
 {
     static std::mutex lock;
     static std::unordered_map<std::wstring,uint32_t> strings;
     std::lock_guard<std::mutex> guard(lock);
     auto it=strings.find(text);if(it!=strings.end())return it->second;
+#if defined(MA2_LINUX)
+    std::u16string u=guest_utf16(text);
+    size_t bytes=(u.size()+1)*sizeof(char16_t);
+    const void *data=u.c_str();
+#else
     size_t bytes=(wcslen(text)+1)*sizeof(wchar_t);
+    const void *data=text;
+#endif
     uint32_t address=xbox_HeapAlloc((uint32_t)bytes,16);
     if(!address)return 0;
-    memcpy((void *)(g_xbox_mem_offset+address),text,bytes);
+    memcpy((void *)(g_xbox_mem_offset+address),data,bytes);
     strings.emplace(text,address);return address;
 }
 /* Our own finished text, kept by its words (the game may draw a copy of the string, not our pointer). */
@@ -233,11 +275,11 @@ static void trace_prompt(const std::wstring &was,const std::wstring &now)
 extern "C" uint32_t ma2_pc_prompt_text(uint32_t original)
 {
     if(original<0x10000 || original>=0x04000000)return original;
-    const wchar_t *p=(const wchar_t *)(g_xbox_mem_offset+original);
-    size_t limit=(0x04000000-original)/sizeof(wchar_t);
+    size_t limit=(0x04000000-original)/2;   /* UTF-16 units */
     if(limit>2048)limit=2048;
-    size_t length=wcsnlen(p,limit);if(length==limit)return original;
-    std::wstring text(p,length),before=text;
+    bool terminated=false;
+    std::wstring text=guest_text(original,limit,&terminated),before=text;
+    if(!terminated)return original;
     struct PromptCache {
         unsigned revision;
         HKL layout;
@@ -371,7 +413,8 @@ extern "C" uint32_t ma2_pc_localized(uint32_t id,uint32_t original)
     // W-04: the one working Multiplayer entry is the offline bot match. Only the game's own text for these ids is
     // replaced (in English the 1.2.1 check; in the other languages the disc's text for the same id, 1.2.2).
     if((id==0x7CEB||id==0x92D)&&original){
-        const wchar_t *was=(const wchar_t*)(g_xbox_mem_offset+original),*own=ma2_lang()==MA2_PC_LANG_EN?nullptr:ma2_game_text(id);
+        const std::wstring was_text=guest_text(original,2048,nullptr);
+        const wchar_t *was=was_text.c_str(),*own=ma2_lang()==MA2_PC_LANG_EN?nullptr:ma2_game_text(id);
         if(id==0x7CEB&&(own?!wcscmp(was,own):!wcscmp(was,L"LOCAL XBOX CONSOLE")))return ma2_pc_wide(ma2_text(MA2_T_BOT_MATCH));
         if(id==0x92D&&(own?!wcscmp(was,own):!wcsncmp(was,L"Go head-to-head",15)))return ma2_pc_wide(ma2_text(MA2_T_BOT_MATCH_DESC));
     }

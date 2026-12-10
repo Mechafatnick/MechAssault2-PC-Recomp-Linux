@@ -26,7 +26,7 @@ const char *xbox_log_path(const char *path, char *out, size_t size);
 const char *xbox_log_pathw(const wchar_t *path, char *out, size_t size);
 void xbox_log_redact(char *text, size_t size);
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(MA2_LINUX)
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
@@ -45,7 +45,7 @@ static const char* get_xbox_path(PXBOX_OBJECT_ATTRIBUTES ObjectAttributes)
     return ObjectAttributes->ObjectName->Buffer;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 /* B4.2 (T1-1): a translated host path inside the save tree. kernel_path.c maps U:/T: (and
  * their Partition1 UDATA/TDATA device forms) to <save_dir>\UserData and <save_dir>\TitleData. */
 static int file_is_save_path(const WCHAR* p)
@@ -111,7 +111,7 @@ static ULONG xbox_query_fs_info_size(XBOX_FS_INFORMATION_CLASS c)
     return c == XboxFileFsSizeInformation ? sizeof(XBOX_FILE_FS_SIZE_INFORMATION) : 0;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 /* ====================  Win32 backend  =================================== */
 /* ======================================================================== */
 extern void xbox_overlay_read_path(WCHAR *,DWORD);

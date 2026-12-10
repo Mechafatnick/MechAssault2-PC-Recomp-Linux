@@ -30,7 +30,7 @@
 #include "../platform/pc_power_state.h"   /* 1.1.8 power state on [HEALTH] */
 #include "apu_health_load.h"              /* 1.2.4 audio load on [HEALTH] */
 #include "../kernel/xbox_memory_layout.h"   /* XBOX_WORKER_STACK_TOP */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <avrt.h>
 #endif
 
@@ -372,7 +372,7 @@ static struct {
  * Monitor - Audio output (XAudio2 primary, waveOut fallback)
  * ============================================================ */
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
 #endif
@@ -709,7 +709,7 @@ static void throttle(MCPXAPUState *d, HANDLE timer)
         now_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
         int64_t remaining_us = d->next_frame_time_us - now_us;
         if (remaining_us > 0) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
             if(timer) {
                 LARGE_INTEGER due;
                 due.QuadPart=-remaining_us*10;
@@ -931,7 +931,7 @@ static void *mcpx_apu_frame_thread(void *arg)
     MCPXAPUState *d = MCPX_APU_DEVICE(arg);
     HANDLE timer=NULL;
     pc_thread_role_enter(PC_ROLE_APU);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     DWORD task_index=0;
     HANDLE mmcss=AvSetMmThreadCharacteristicsW(L"Pro Audio",&task_index);
     if(mmcss)AvSetMmThreadPriority(mmcss,AVRT_PRIORITY_HIGH);
@@ -1044,7 +1044,7 @@ static void *mcpx_apu_frame_thread(void *arg)
     }
 
     qemu_mutex_unlock(&d->lock);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     if(timer)CloseHandle(timer);
     if(mmcss)AvRevertMmThreadCharacteristics(mmcss);
 #endif

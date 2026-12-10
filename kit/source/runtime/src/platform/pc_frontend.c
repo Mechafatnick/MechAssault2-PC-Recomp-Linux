@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <windows.h>
 #include "pc_wine.h"   /* Wine/Proton: in-process naps */
 #if defined(_MSC_VER)
@@ -36,13 +36,13 @@ static void pc_increment(PcAtomic *v) { atomic_fetch_add_explicit(v,1,memory_ord
 static PcRenderCallback render_callback;
 static PcMessageCallback message_callback;
 static PcDeviceLostCallback device_lost_callback;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 static PVOID volatile output_policy_callback;
 #else
 static _Atomic(PcInputOutputPolicyCallback) output_policy_callback;
 #endif
 static void pc_input_output_policy_changed(void) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     PcInputOutputPolicyCallback callback=(PcInputOutputPolicyCallback)(uintptr_t)
         InterlockedCompareExchangePointer(&output_policy_callback,NULL,NULL);
 #else
@@ -51,7 +51,7 @@ static void pc_input_output_policy_changed(void) {
     if(callback)callback();
 }
 void pc_input_register_output_policy_callback(PcInputOutputPolicyCallback callback) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     InterlockedExchangePointer(&output_policy_callback,(PVOID)(uintptr_t)callback);
 #else
     atomic_store_explicit(&output_policy_callback,callback,memory_order_release);
@@ -151,7 +151,7 @@ int pc_input_text_captured(void){return pc_load(&text_capture);}
 void pc_frontend_register(PcRenderCallback r,PcMessageCallback m) { render_callback=r;message_callback=m; }
 void pc_frontend_register_device_lost(PcDeviceLostCallback c) { device_lost_callback=c; }
 void pc_frontend_device_lost(void) { if(device_lost_callback)device_lost_callback(); }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 /* Cinematic frame cap (CinematicFrameCap, default 60, 0 = none): hold each presented frame to 1/cap s.
  * Runs just before Present, so a lower user frame limit still applies after
  * it. A high-resolution waitable timer covers most of the wait; the final

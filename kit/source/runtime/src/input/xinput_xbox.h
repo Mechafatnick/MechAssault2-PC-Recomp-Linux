@@ -105,7 +105,7 @@ BOOL xbox_InputReadMouseAxes(float *x, float *y, double elapsed_seconds);
  * Set controller vibration.
  */
 DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 /* Stop our active motors when the game loses focus or closes. */
 /* Suppress these guest ports through pause and authored stop completion.
  * Zero releases the gate without replay; existing focus/capture still apply. */

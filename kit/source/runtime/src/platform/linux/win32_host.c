@@ -1170,3 +1170,69 @@ BOOL WritePrivateProfileStringW(LPCWSTR section, LPCWSTR key, LPCWSTR value, LPC
     free(s); free(k); free(v); free(f);
     return ok;
 }
+
+/* ---- UTF-16 text ----------------------------------------------------------------------------------------------- */
+int w32_MultiByteToUtf16(UINT cp, DWORD flags, const char *src, int len, uint16_t *dst, int count)
+{
+    const unsigned char *s = (const unsigned char *)src;
+    size_t n, i = 0;
+    int out = 0;
+    (void)flags;
+    if (!src || count < 0) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    n = len < 0 ? strlen(src) + 1 : (size_t)len;
+    while (i < n) {
+        uint32_t c = s[i++];
+        if (cp == CP_UTF8 && c >= 0x80) {
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            c &= more == 3 ? 0x07 : more == 2 ? 0x0F : 0x1F;
+            if (!more) c = 0xFFFD;
+            while (more-- && i < n && (s[i] & 0xC0) == 0x80) c = (c << 6) | (s[i++] & 0x3F);
+        }
+        if (c >= 0x10000) {
+            if (count) {
+                if (out + 2 > count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+                dst[out] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));
+                dst[out + 1] = (uint16_t)(0xDC00 + ((c - 0x10000) & 0x3FF));
+            }
+            out += 2;
+        } else {
+            if (count) {
+                if (out + 1 > count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+                dst[out] = (uint16_t)c;
+            }
+            out++;
+        }
+    }
+    return out;
+}
+
+int w32_Utf16ToMultiByte(UINT cp, DWORD flags, const uint16_t *src, int len, char *dst, int size,
+                         const char *default_char, BOOL *used_default)
+{
+    size_t n = 0, i = 0;
+    int out = 0;
+    (void)flags;
+    if (used_default) *used_default = FALSE;
+    if (!src || size < 0) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    if (len < 0) { while (src[n]) n++; n++; } else n = (size_t)len;
+    while (i < n) {
+        uint32_t c = src[i++];
+        char buf[4];
+        int k = 0;
+        if (c >= 0xD800 && c < 0xDC00 && i < n && src[i] >= 0xDC00 && src[i] < 0xE000)
+            c = 0x10000 + ((c - 0xD800) << 10) + (src[i++] - 0xDC00);
+        if (cp == CP_UTF8) {
+            if (c < 0x80) buf[k++] = (char)c;
+            else if (c < 0x800) { buf[k++] = (char)(0xC0 | c >> 6); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+            else if (c < 0x10000) { buf[k++] = (char)(0xE0 | c >> 12); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+            else { buf[k++] = (char)(0xF0 | c >> 18); buf[k++] = (char)(0x80 | ((c >> 12) & 0x3F)); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+        } else if (c < 0x100) buf[k++] = (char)c;
+        else { buf[k++] = default_char ? *default_char : '?'; if (used_default) *used_default = TRUE; }
+        if (size) {
+            if (out + k > size) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+            memcpy(dst + out, buf, (size_t)k);
+        }
+        out += k;
+    }
+    return out;
+}

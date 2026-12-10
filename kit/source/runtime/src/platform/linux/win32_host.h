@@ -30,6 +30,13 @@ char *w32_path_resolve_w(const wchar_t *in, char *out, size_t size);
 char *w32_path_to_windows(const char *in, char *out, size_t size);
 size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 
+/* ---- UTF-16 text (the guest's), whatever the host's wchar_t ------------------------------------------------- */
+/* MultiByteToWideChar / WideCharToMultiByte with 16-bit units: CP_UTF8 converts UTF-8 (surrogate pairs above the
+ * BMP); every other code page is taken as Latin-1. Same arguments and results as the Windows functions. */
+int w32_MultiByteToUtf16(UINT cp, DWORD flags, const char *src, int len, uint16_t *dst, int count);
+int w32_Utf16ToMultiByte(UINT cp, DWORD flags, const uint16_t *src, int len, char *dst, int size,
+                         const char *default_char, BOOL *used_default);
+
 /* ---- Error codes and constants the PC layer uses -------------------------------------------------------------- */
 #ifndef ERROR_LOCK_VIOLATION
 #define ERROR_LOCK_VIOLATION          33u
@@ -76,6 +83,9 @@ size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 #ifndef E_ACCESSDENIED
 #define E_ACCESSDENIED ((HRESULT)0x80070005L)
 #endif
+#ifndef E_PENDING
+#define E_PENDING      ((HRESULT)0x8000000AL)
+#endif
 #ifndef E_HANDLE
 #define E_HANDLE       ((HRESULT)0x80070006L)
 #endif
@@ -120,6 +130,18 @@ size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count);
 #define HIGH_PRIORITY_CLASS           0x00000080u
 #define STILL_ACTIVE                  259u
 
+#ifndef FILE_READ_DATA
+#define FILE_READ_DATA        0x0001u
+#define FILE_LIST_DIRECTORY   0x0001u
+#define FILE_WRITE_DATA       0x0002u
+#define FILE_ADD_FILE         0x0002u
+#define FILE_APPEND_DATA      0x0004u
+#define FILE_READ_EA          0x0008u
+#define FILE_WRITE_EA         0x0010u
+#define FILE_EXECUTE          0x0020u
+#define FILE_READ_ATTRIBUTES  0x0080u
+#define FILE_WRITE_ATTRIBUTES 0x0100u
+#endif
 /* ---- Files --------------------------------------------------------------------------------------------------- */
 /* CreateFileA/W are win32_compat.h's declarations (win32_host.c's definitions). */
 typedef struct _CREATEFILE2_EXTENDED_PARAMETERS {
@@ -533,6 +555,26 @@ UINT   GetSystemDirectoryW(LPWSTR out, UINT size);
  * descriptor). _open_osfhandle gives a descriptor that owns a copy of the handle's file and closes the handle. */
 intptr_t _get_osfhandle(int fd);
 int      _open_osfhandle(intptr_t handle, int flags);
+
+/* ---- Synchronization beyond win32_compat.h ------------------------------------------------------------------ */
+BOOLEAN TryAcquireSRWLockShared(PSRWLOCK lock);
+BOOLEAN TryAcquireSRWLockExclusive(PSRWLOCK lock);
+#define INIT_ONCE_CHECK_ONLY    0x00000001u
+#define INIT_ONCE_ASYNC         0x00000002u
+#define INIT_ONCE_INIT_FAILED   0x00000004u
+/* Synchronous one-time initialization in two calls (InitOnceExecuteOnce's is win32_compat.h's). */
+BOOL   InitOnceBeginInitialize(LPINIT_ONCE once, DWORD flags, PBOOL pending, LPVOID *context);
+BOOL   InitOnceComplete(LPINIT_ONCE once, DWORD flags, LPVOID context);
+#define CRITICAL_SECTION_NO_DEBUG_INFO 0x01000000u
+BOOL   InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD spin, DWORD flags);
+#define CREATE_WAITABLE_TIMER_MANUAL_RESET    0x00000001u
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002u
+#ifndef TIMER_ALL_ACCESS
+#define TIMER_ALL_ACCESS 0x1F0003u
+#endif
+HANDLE CreateWaitableTimerExW(LPSECURITY_ATTRIBUTES sa, LPCWSTR name, DWORD flags, DWORD access);
+int    SHCreateDirectoryExA(HWND w, LPCSTR path, const SECURITY_ATTRIBUTES *sa);
+int    SHCreateDirectoryExW(HWND w, LPCWSTR path, const SECURITY_ATTRIBUTES *sa);
 
 /* ---- Process memory (psapi) ------------------------------------------------------------------------------- */
 typedef struct _PROCESS_MEMORY_COUNTERS {

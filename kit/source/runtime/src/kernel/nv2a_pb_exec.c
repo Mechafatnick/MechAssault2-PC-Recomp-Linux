@@ -60,7 +60,7 @@ volatile int g_lt_flash_on;
 float g_lt_sun_col[3];
 static const float g_lt_flash_add = 0.9f;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 #include <windows.h>
 #define NV_TLS __declspec(thread)
 #else
@@ -758,7 +758,7 @@ static void perf_append(char *line,size_t capacity,unsigned *used,const char *fo
 
 /* Arm from existing guest fire/boost input, sampled without additional polls.
  * This identifies input intervals, not a weapon/effect-object identity. */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 extern unsigned long long xbox_InputTraceState(void);
 #else
 static unsigned long long xbox_InputTraceState(void){return 0;}
@@ -791,7 +791,7 @@ static void effect_trace_finish(uint64_t before,unsigned long long input)
     if(s_effect_trace.count>=64)return;
     s_effect_trace.keys[s_effect_trace.count++]=key;
     s_effect_trace.per_topology[s_gpu.prim][group]++;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
     long record=InterlockedIncrement((volatile LONG *)&effect_trace_records);
 #else
     long record=++effect_trace_records;
@@ -2397,7 +2397,7 @@ static void xf_rows(const XfTri *T, int y0, int step, XfCount *cnt)
 #define NV_RASTER_MAX_THREADS 16
 #define NV_RASTER_MT_MIN_PIXELS 8192
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 static struct {
     int n;                                  /* threads incl. the caller */
     HANDLE start[NV_RASTER_MAX_THREADS], done;

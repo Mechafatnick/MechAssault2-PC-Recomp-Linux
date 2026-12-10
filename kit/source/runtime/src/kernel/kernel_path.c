@@ -181,7 +181,7 @@ const wchar_t *xbox_LastHostPath(void)
     return s_last_host_path_shared;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 /* ======================================================================== */
 
 #include <shlobj.h>

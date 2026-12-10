@@ -560,7 +560,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir);
  * chars; POSIX takes bytes. kernel_path.c and kernel_file.c are split on
  * _WIN32 and each side uses the matching type.
  */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 typedef WCHAR xbox_host_char;
 #else
 typedef char  xbox_host_char;
@@ -577,7 +577,7 @@ const wchar_t *xbox_LastHostPath(void);
 BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, DWORD buf_size);
 /* Read the exact host path of an open guest file token without consuming it. */
 BOOL xbox_bridge_file_path(uint32_t token,xbox_host_char *path,DWORD capacity);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MA2_LINUX)
 BOOL xbox_path_is_partition_device(const char* xbox_path);
 #endif
 
@@ -694,7 +694,7 @@ NTSTATUS __stdcall xbox_NtWriteFile(
     PLARGE_INTEGER ByteOffset);
 
 NTSTATUS __stdcall xbox_NtClose(HANDLE Handle);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MA2_LINUX)
 void xbox_dir_context_drop(HANDLE FileHandle);
 /* The save folder xbox_path_init chose (absolute), or NULL before it ran. */
 const WCHAR *xbox_save_root(void);
