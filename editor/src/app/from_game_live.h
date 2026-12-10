@@ -24,7 +24,8 @@ struct Ma2seLive {
     wchar_t file[520];
     wchar_t note[256];
 };
-static_assert(sizeof(Ma2seLive) == 1696, "the game's Ma2seLive layout");
+// wchar_t is 2 bytes on Windows and 4 on Linux; the game and the editor are built alike.
+static_assert(sizeof(Ma2seLive) == 1696 + 776 * (sizeof(wchar_t) - 2), "the game's Ma2seLive layout");
 
 class FromGameLive {
 public:

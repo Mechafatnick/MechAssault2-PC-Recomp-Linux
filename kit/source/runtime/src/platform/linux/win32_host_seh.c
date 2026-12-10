@@ -29,6 +29,7 @@ static struct sigaction s_old[NSIG];
 static int s_installed;
 
 static const int s_signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };
+static void install(void);
 
 /* ---- CONTEXT <-> ucontext ------------------------------------------------------------------------------------- */
 static void ctx_from_uc(CONTEXT *c, const ucontext_t *uc)
@@ -146,6 +147,26 @@ static void pass_on(int sig, siginfo_t *si, void *uc)
     }
 }
 
+/* ---- __try / __except (msvc_compat.h): a per-thread stack of guarded blocks ------------------------------- */
+static __thread ma2_seh_frame *t_seh;
+static __thread unsigned t_seh_code;
+
+ma2_seh_frame *ma2_seh_push(ma2_seh_frame *f)
+{
+    pthread_mutex_lock(&s_lock);
+    install();
+    pthread_mutex_unlock(&s_lock);
+    if (t_seh != f) { f->prev = t_seh; t_seh = f; }
+    return f;
+}
+
+void ma2_seh_pop(ma2_seh_frame *f)
+{
+    if (t_seh == f) t_seh = f->prev;
+}
+
+unsigned ma2_seh_code(void) { return t_seh_code; }
+
 static void on_signal(int sig, siginfo_t *si, void *ucv)
 {
     ucontext_t *uc = (ucontext_t *)ucv;
@@ -163,6 +184,14 @@ static void on_signal(int sig, siginfo_t *si, void *ucv)
         uc_from_ctx(uc, &ctx);
         errno = saved;
         return;
+    }
+    /* The innermost __try block of this thread: back to its __except (siglongjmp restores the signal mask). */
+    if (t_seh) {
+        ma2_seh_frame *f = t_seh;
+        t_seh = f->prev;
+        t_seh_code = rec.ExceptionCode;
+        errno = saved;
+        siglongjmp(f->jb, 1);
     }
     filter = s_filter;
     if (filter) {

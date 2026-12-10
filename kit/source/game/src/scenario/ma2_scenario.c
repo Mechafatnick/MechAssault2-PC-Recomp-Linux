@@ -2727,7 +2727,8 @@ struct Ma2seLive {
     wchar_t file[520];                             /* Test: the file; Return: the editor's open file */
     wchar_t note[256];                             /* game -> editor */
 };
-typedef char ma2se_live_layout[sizeof(Ma2seLive) == 1696 ? 1 : -1];   /* = the editor's from_game_live.h */
+/* = the editor's from_game_live.h. wchar_t is 2 bytes on Windows and 4 on Linux; both programs are built alike. */
+typedef char ma2se_live_layout[sizeof(Ma2seLive) == 1696 + 776 * (sizeof(wchar_t) - 2) ? 1 : -1];
 
 enum { LT_NONE, LT_RETURN, LT_TEST, LT_HOME };
 static HANDLE g_live_map, g_live_thread, g_live_hook_thread;

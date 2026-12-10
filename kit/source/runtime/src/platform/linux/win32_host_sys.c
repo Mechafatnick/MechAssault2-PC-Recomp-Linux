@@ -1039,3 +1039,33 @@ ULONGLONG VerSetConditionMask(ULONGLONG mask, DWORD type, BYTE condition)
     for (i = 0; i < 8; i++) if (type & (1u << i)) mask |= (ULONGLONG)(condition & 7) << (i * 3);
     return mask;
 }
+
+/* ---- Process memory -------------------------------------------------------------------------------------------- */
+static SIZE_T status_kb(const char *text, const char *key)
+{
+    const char *p = strstr(text, key);
+    return p ? (SIZE_T)strtoull(p + strlen(key), NULL, 10) * 1024 : 0;
+}
+
+BOOL K32GetProcessMemoryInfo(HANDLE process, PPROCESS_MEMORY_COUNTERS c, DWORD size)
+{
+    char buf[4096];
+    ssize_t n;
+    int fd;
+    (void)process;
+    if (!c || size < sizeof(PROCESS_MEMORY_COUNTERS)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return FALSE;
+    n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return FALSE;
+    buf[n] = 0;
+    memset(c, 0, size);
+    c->cb = size;
+    c->WorkingSetSize = status_kb(buf, "VmRSS:");
+    c->PeakWorkingSetSize = status_kb(buf, "VmHWM:");
+    c->PagefileUsage = status_kb(buf, "RssAnon:") + status_kb(buf, "VmSwap:");
+    c->PeakPagefileUsage = c->PagefileUsage;
+    if (size >= sizeof(PROCESS_MEMORY_COUNTERS_EX)) ((PROCESS_MEMORY_COUNTERS_EX *)c)->PrivateUsage = c->PagefileUsage;
+    return TRUE;
+}

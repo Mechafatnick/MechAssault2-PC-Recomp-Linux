@@ -534,6 +534,19 @@ UINT   GetSystemDirectoryW(LPWSTR out, UINT size);
 intptr_t _get_osfhandle(int fd);
 int      _open_osfhandle(intptr_t handle, int flags);
 
+/* ---- Process memory (psapi) ------------------------------------------------------------------------------- */
+typedef struct _PROCESS_MEMORY_COUNTERS {
+    DWORD cb, PageFaultCount; SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+    QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage;
+} PROCESS_MEMORY_COUNTERS, *PPROCESS_MEMORY_COUNTERS;
+typedef struct _PROCESS_MEMORY_COUNTERS_EX {
+    DWORD cb, PageFaultCount; SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+    QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage;
+} PROCESS_MEMORY_COUNTERS_EX;
+/* This process only (/proc/self/status): working set = resident, private = anonymous resident + swapped. */
+BOOL   K32GetProcessMemoryInfo(HANDLE process, PPROCESS_MEMORY_COUNTERS counters, DWORD size);
+#define GetProcessMemoryInfo K32GetProcessMemoryInfo
+
 /* ---- Versions and modules ------------------------------------------------------------------------------------ */
 typedef struct _OSVERSIONINFOW {
     DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId; WCHAR szCSDVersion[128];

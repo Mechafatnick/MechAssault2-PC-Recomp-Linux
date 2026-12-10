@@ -451,6 +451,32 @@ template <size_t N> static inline int _snwprintf_s(wchar_t (&d)[N], size_t c, co
 { va_list ap; va_start(ap, f); int n = _vsnwprintf_s(d, N, c, f, ap); va_end(ap); return n; }
 #endif
 
+/* ---- __try / __except --------------------------------------------------------------------------------------
+ * MSVC's structured exception handling for a guarded block, on the vectored-exception dispatch of
+ * win32_host_seh.c: a fault that no vectored handler takes, inside __try, returns to the block's __except with the
+ * exception code (GetExceptionCode) and runs the handler when the filter says EXCEPTION_EXECUTE_HANDLER (one that
+ * says otherwise is taken as handled: the faulting code cannot be resumed from here). Locals changed inside the
+ * block and read in the handler need volatile, as with setjmp. A `break` or `continue` written directly in the
+ * __try block (not inside a loop of its own) would end the block, not the loop around it. */
+#include <setjmp.h>
+typedef struct ma2_seh_frame { sigjmp_buf jb; struct ma2_seh_frame *prev; unsigned code; int once; } ma2_seh_frame;
+#ifdef __cplusplus
+extern "C" {
+#endif
+ma2_seh_frame *ma2_seh_push(ma2_seh_frame *f);
+void ma2_seh_pop(ma2_seh_frame *f);
+unsigned ma2_seh_code(void);
+#ifdef __cplusplus
+}
+#endif
+#define __try \
+    for (ma2_seh_frame ma2_seh_f_ __attribute__((cleanup(ma2_seh_pop))) = { .once = 1 }; ma2_seh_f_.once; \
+         ma2_seh_f_.once = 0) \
+        if (sigsetjmp(ma2_seh_push(&ma2_seh_f_)->jb, 1) == 0)
+#define __except(filter) else if ((filter) || 1)
+#define GetExceptionCode() ma2_seh_code()
+#define _exception_code()  ma2_seh_code()
+
 /* ---- SAL annotations (<sal.h>): nothing to the compiler ----------------------------------------------------- */
 #define _In_
 #define _In_z_
