@@ -158,7 +158,7 @@ def main(argv=None):
         engine_args = ["--engine", "vulkan", "--vulkan", str(Path(args.vulkan).resolve())]
     if chunk_size < 1 or context < 0:
         raise ValueError("Chunk size must be >=1 and context must be >=0")
-    python = ROOT.parent / ".venv" / "Scripts" / "python.exe"
+    python = ROOT.parent / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     if not python.is_file():
         python = Path(sys.executable)
     child_script = ROOT / "enhance_intro.py"

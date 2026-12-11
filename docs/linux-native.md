@@ -101,7 +101,15 @@ straight alpha; DirectXTex's own Linux PNG loader gives linear, premultiplied co
 rather than DirectXTex's CPU codec, which is about 250 times slower (Windows uses the graphics card). Opaque blocks stay
 exactly opaque. Every DDS passes the packer's own checks against its PNGs, as on Windows.
 
-Not yet on native Linux: the enhanced videos, shaders built ahead of time, self-update, the report helper,
+### Enhanced cutscenes
+
+The 2x cutscene videos are made the way the Windows installer makes them on an AMD or Intel card: every distinct Bink
+video stream through the same Real-ESRGAN Vulkan tool, frame by frame, blended with a Lanczos enlargement, then encoded
+with libx264 into `game_files/Movie/Enhanced/2x` with each file's own audio. FFmpeg is the system's `ffmpeg` and
+`ffprobe` (`sudo apt install ffmpeg`; it must decode Bink and have libx264, which Fedora's `ffmpeg-free` lacks: use RPM
+Fusion's). The game opens the enhanced videos through the platform layer's path resolution, as every other file.
+
+Not yet on native Linux: shaders built ahead of time, self-update, the report helper,
 and the editor's live session with the game (named file mappings between processes): started from the game, the
 editor opens beside it and the game carries on when it closes, as with the older protocol. `MA2_DXVK_DIR` and `MA2_WINE_DIR` use builds of your own;
 `MA2_DEPS_DIR` moves the cache.
@@ -119,3 +127,4 @@ needs DXVK's headers: `-DMA2_DXVK_INCLUDE=<dxvk>/include/native`.
 - [x] The installer's interface (`gui.py`)
 - [x] The scenario editor builds and starts (first use on hardware pending)
 - [x] The enhanced textures (Vulkan; first pack on hardware pending)
+- [x] The enhanced cutscenes (Vulkan and the system's FFmpeg; first run on hardware pending)

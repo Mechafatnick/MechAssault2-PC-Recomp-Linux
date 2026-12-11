@@ -37,6 +37,11 @@
           "sha256": "7dae281adc3a09a691291fb90526f05e4f9ef8b16d7f33d716ba690f7241a492", "licence": "MIT"},
   "pkgconfig": {"libpng": ""}
  },
+ "fmv": {
+  "_about": "The enhanced cutscenes use the system's ffmpeg and ffprobe programs (the game itself links the libav libraries): Bink decoding, libx264 for the 2x videos.",
+  "decoders": ["binkvideo"],
+  "encoders": ["libx264"]
+ },
  "capstone": {
   "_about": "The toolkit's disassembler: the same version as the Windows installer (tools/deps.lock.json), from PyPI's Linux wheel.",
   "pip": "capstone==5.0.7",
@@ -52,15 +57,15 @@
   "debian": {"cmake": "cmake", "ninja": "ninja-build", "c++": "g++", "cc": "gcc", "pkg-config": "pkg-config", "git": "git", "meson": "meson",
              "glslang": "glslang-tools", "bison": "bison", "flex": "flex", "sdl3": "libsdl3-dev", "libavcodec": "libavcodec-dev",
              "libavformat": "libavformat-dev", "libavutil": "libavutil-dev", "libswscale": "libswscale-dev",
-             "libswresample": "libswresample-dev", "vulkan": "libvulkan1", "libpng": "libpng-dev", "venv": "python3-venv", "tk": "python3-tk"},
+             "libswresample": "libswresample-dev", "vulkan": "libvulkan1", "libpng": "libpng-dev", "ffmpeg": "ffmpeg", "venv": "python3-venv", "tk": "python3-tk"},
   "fedora": {"cmake": "cmake", "ninja": "ninja-build", "c++": "gcc-c++", "cc": "gcc", "pkg-config": "pkgconf-pkg-config", "git": "git",
              "meson": "meson", "glslang": "glslang", "bison": "bison", "flex": "flex", "sdl3": "SDL3-devel",
              "libavcodec": "libavcodec-free-devel", "libavformat": "libavformat-free-devel", "libavutil": "libavutil-free-devel",
              "libswscale": "libswscale-free-devel", "libswresample": "libswresample-free-devel", "vulkan": "vulkan-loader",
-             "libpng": "libpng-devel", "venv": "python3", "tk": "python3-tkinter"},
+             "libpng": "libpng-devel", "ffmpeg": "ffmpeg (RPM Fusion; Fedora's ffmpeg-free has no libx264)", "venv": "python3", "tk": "python3-tkinter"},
   "arch": {"cmake": "cmake", "ninja": "ninja", "c++": "gcc", "cc": "gcc", "pkg-config": "pkgconf", "git": "git", "meson": "meson",
            "glslang": "glslang", "bison": "bison", "flex": "flex", "sdl3": "sdl3", "libavcodec": "ffmpeg", "libavformat": "ffmpeg",
-           "libavutil": "ffmpeg", "libswscale": "ffmpeg", "libswresample": "ffmpeg", "vulkan": "vulkan-icd-loader", "libpng": "libpng", "venv": "python",
+           "libavutil": "ffmpeg", "libswscale": "ffmpeg", "libswresample": "ffmpeg", "vulkan": "vulkan-icd-loader", "libpng": "libpng", "ffmpeg": "ffmpeg", "venv": "python",
            "tk": "tk"},
   "install": {"debian": "sudo apt install", "fedora": "sudo dnf install", "arch": "sudo pacman -S --needed"}
  }

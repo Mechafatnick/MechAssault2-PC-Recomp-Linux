@@ -156,10 +156,20 @@ void ma2_bink_opened(uint32_t movie,uint32_t name,uint32_t flags)
     memset(source,0,sizeof(*source));strcpy(source->path,selected);
     source->movie=movie;source->used=++serial;
 }
+#ifdef MA2_LINUX
+char *w32_path_resolve(const char *in,char *out,size_t size);
+#endif
 static int enhanced_open(NativeMovie *m)
 {
     const AVInputFormat *format=av_find_input_format("matroska,webm");
-    if(!format||avformat_open_input(&m->enhanced_input,m->enhanced_path,format,NULL)<0)return 0;
+    const char *path=m->enhanced_path;
+#ifdef MA2_LINUX
+    /* The path is in the Windows form the platform layer hands out (Z:\home\...); libavformat opens host
+     * paths, so take it back to one (each component matched without regard to case, as on Windows). */
+    char host[1024];
+    if(w32_path_resolve(m->enhanced_path,host,sizeof host))path=host;
+#endif
+    if(!format||avformat_open_input(&m->enhanced_input,path,format,NULL)<0)return 0;
     if(avformat_find_stream_info(m->enhanced_input,NULL)<0)return 0;
     const AVCodec *decoder=NULL;
     int stream=av_find_best_stream(m->enhanced_input,AVMEDIA_TYPE_VIDEO,-1,-1,&decoder,0);

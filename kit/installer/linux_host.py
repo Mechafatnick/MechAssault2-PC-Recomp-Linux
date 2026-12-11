@@ -402,6 +402,30 @@ def ensure_texture_tools(run, log):
     return tools
 
 
+def ffmpeg_tools():
+    """(ffmpeg, ffprobe) for the enhanced cutscenes: the system's programs, which must decode Bink and encode with libx264."""
+    ffmpeg, ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')
+    fam = family()
+    pkg = DEPS['packages'].get(fam, {}).get('ffmpeg', 'ffmpeg')
+    how = ('%s %s' % (DEPS['packages']['install'][fam], pkg.split(' (')[0])) if fam else 'your package manager'
+    if not ffmpeg or not ffprobe:
+        raise DepsError('The enhanced cutscenes need the ffmpeg and ffprobe programs. Install them with: %s%s'
+                        % (how, ' (%s)' % pkg.split(' (', 1)[1].rstrip(')') if ' (' in pkg else ''))
+    missing = []
+    for kind, names in (('decoders', DEPS['fmv']['decoders']), ('encoders', DEPS['fmv']['encoders'])):
+        try:
+            out = subprocess.run([ffmpeg, '-hide_banner', '-' + kind], capture_output=True, text=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ''
+        have = {line.split()[1] for line in out.splitlines() if len(line.split()) > 1}
+        missing += [n for n in names if n not in have]
+    if missing:
+        raise DepsError('This ffmpeg (%s) has no %s, which the enhanced cutscenes need. %s'
+                        % (ffmpeg, ', '.join(missing), 'On Fedora, install ffmpeg from RPM Fusion: ffmpeg-free has no libx264.'
+                           if fam == 'fedora' else 'Install your distribution\'s full ffmpeg: %s.' % how))
+    return ffmpeg, ffprobe
+
+
 def detect_gpus(root='/sys/class/drm'):
     """[{'name', 'vram' (bytes), 'vendor'}] for the graphics cards in /sys/class/drm (precheck.detect_gpus reads Windows' registry
     and DXGI). The name from lspci when it is there, else the PCI ids; VRAM from amdgpu's mem_info_vram_total (0 when not given)."""
@@ -527,8 +551,9 @@ def adapt(m):
         r = dict(_recommend(gpus))
         if gpus:
             best = max(gpus, key=lambda g: g['vram'])
-            r.update(can=True, engine='vulkan', gpu=best['name'], videos=False,
-                     reason='%s: the enhanced textures are made through Vulkan on this graphics card.' % best['name'])
+            r.update(can=True, engine='vulkan', gpu=best['name'], videos=True,
+                     reason='%s: the enhanced textures and cutscenes are made through Vulkan on this graphics card. '
+                            'The cutscenes are made frame by frame, so they are very slow.' % best['name'])
             if r.get('rec') not in ('2x', '4x'): r['rec'] = 'original'
         else:
             r.update(can=False, videos=False, reason='No graphics card was found (in /sys/class/drm); the enhanced textures need one with Vulkan.')
@@ -558,8 +583,6 @@ def adapt(m):
 
     class NativeInstaller(m.Installer):
         """install.Installer on Linux: see the module's notes. Steps, resume, updates and rollback are the base class's."""
-        NOT_YET = ('The enhanced cutscene videos are not made on native Linux yet: the game is installed with the original videos '
-                   '(the Windows installer under Proton makes them).')
         VENV_HINT = ('The Enhancer runs in a Python environment of its own; on Debian and Ubuntu that needs python3-venv '
                      '(sudo apt install python3-venv).')
 
@@ -567,8 +590,6 @@ def adapt(m):
             super().__init__(*a, **kw)
             self.keep_build = False                     # (the kept-build quick rebuild is the Windows build's; Linux builds clean)
             self.pending = []
-            if self.opts['videos']:
-                self.opts = dict(self.opts, videos=False); self.pending.append(self.NOT_YET)
             if self.shaders:
                 self.shaders = False
                 self.pending.append('Shaders are not built ahead of time on native Linux yet; the game builds them as it plays.')
@@ -641,16 +662,23 @@ def adapt(m):
                 self.plan_reuse()
                 try: self.check_manifest()
                 except Exception as e: self.log('  (the installed files were not checked: %s)' % e)
-            if self.opts['textures']:
+            if self.opts['textures'] or self.opts['videos']:
                 gpus = detect_gpus()
                 for g in gpus: self.log('  GPU: %s%s' % (g['name'], ', %.0f GB' % (g['vram'] / GB) if g['vram'] else ''))
-                self.tex_engine = 'vulkan' if gpus else None
+                card = max(gpus, key=lambda g: g['vram'])['name'] if gpus else None
                 if not gpus:
-                    self.skip_extras(('textures',), Stop('No graphics card was found in /sys/class/drm. Untick the enhanced textures; '
-                                                         'the game runs fine with the original ones.', 'compiler'))
-                else:
-                    self.log('  Textures: through Vulkan (realesrgan-ncnn-vulkan) on %s; DDS packing on the CPU (DirectXTex + bc7enc)'
-                             % max(gpus, key=lambda g: g['vram'])['name'])
+                    self.skip_extras(('textures', 'videos'), Stop('No graphics card was found in /sys/class/drm; the enhanced '
+                                                                  'content is made on one through Vulkan. The game runs fine without it.', 'compiler'))
+                if self.opts['textures']:
+                    self.tex_engine = 'vulkan'
+                    self.log('  Textures: through Vulkan (realesrgan-ncnn-vulkan) on %s; DDS packing on the CPU (DirectXTex + bc7enc)' % card)
+                if self.opts['videos']:
+                    self.vid_engine = 'vulkan'
+                    try:
+                        self.fmv_tools = ffmpeg_tools()
+                        self.log('  Cutscenes: through Vulkan on %s, frame by frame (very slow); %s' % (card, tool_line(self.fmv_tools[0])))
+                    except DepsError as e:
+                        self.skip_extras(('videos',), Stop(str(e), 'compiler'))
             if not ctypes.util.find_library('vulkan'):
                 self.log('  WARNING: no Vulkan loader (libvulkan.so.1) was found; the game draws through Vulkan.')
             done = set(self.state.get('done', []))
@@ -753,6 +781,31 @@ def adapt(m):
             for n in ('texconv', 'texassemble'):
                 shutil.copy2(tools / n, enh / 'tools' / n)
             return enh, py
+
+        def videos(self):
+            """install.Installer.videos on Linux: the system's ffmpeg / ffprobe, Real-ESRGAN through Vulkan (frame by frame)."""
+            movie = self.dest / 'game_files' / 'Movie'
+            enhanced = movie / 'Enhanced' / '2x'
+            sources = [p for p in movie.rglob('*') if p.suffix.lower() == '.bik' and enhanced not in p.parents]
+            if enhanced.is_dir() and len([p for p in enhanced.rglob('*.mkv') if not p.name.endswith('.part.mkv')]) >= len(sources):
+                self.log('  the enhanced cutscene videos are already installed'); return
+            try:
+                ffmpeg, ffprobe = getattr(self, 'fmv_tools', None) or ffmpeg_tools()
+            except DepsError as e:
+                raise Stop(str(e), 'compiler')
+            enh, py = self.enhancer('vulkan')
+            vulkan = self.vulkan_dir()
+            fmv = enh / 'FMV'
+            config = json.loads((fmv / 'config.json').read_text(encoding='utf-8'))
+            config.update(source=str(movie / '60' / 'English' / 'SPIntro.bik'), ffmpeg=ffmpeg, ffprobe=ffprobe)
+            m.write_whole(fmv / 'config.json', json.dumps(config, indent=2) + '\n')
+            env = dict(os.environ); env['PYTHONIOENCODING'] = 'utf-8'
+            self.log('  2x videos: 8 distinct video streams, about 14,700 frames through Real-ESRGAN (Vulkan, frame by frame), '
+                     'then encoding with libx264 (many hours; resumes)')
+            args = [py, '-B', fmv / 'enhance_all_fmvs.py', '--movie-root', movie, '--output-root', enhanced,
+                    '--metadata-root', self.work / 'fmv-metadata', '--no-zip', '--engine', 'vulkan', '--vulkan', vulkan]
+            self.run_cmd(args, cwd=fmv, env=env, title='enhance all cutscenes 2x')
+            self.install_enhancer_licenses(videos=True, vulkan=True)
 
         def install_enhancer_licenses(self, videos=False, vulkan=False):
             super().install_enhancer_licenses(videos, vulkan)
