@@ -354,7 +354,7 @@ def ensure_texture_tools(run, log):
     for f in sorted(src.glob('*')):
         if f.is_file(): digest.update(f.name.encode() + b'\0' + f.read_bytes())
     want = {k: spec[k].get('commit') or spec[k].get('sha256') for k in ('directxtex', 'directx_headers', 'bc7enc', 'sal')}
-    want.update(directxmath=DEPS['directxmath']['commit'], source=digest.hexdigest())
+    want.update(directxmath=DEPS['directxmath']['commit'], source=digest.hexdigest(), sal_stdcpp_compat=1)
     prefix = cache_dir() / ('texture-tools-' + spec['directxtex']['version'])
     tools = prefix / 'bin'
     if _stamp_ok(prefix / 'ma2-texture-tools.json', want) and all(os.access(tools / n, os.X_OK) for n in ('texconv', 'texassemble')):
@@ -378,6 +378,9 @@ def ensure_texture_tools(run, log):
         raise DepsError('Could not download sal.h for DirectXMath: %s' % e)
     if hashlib.sha256(sal.read_bytes()).hexdigest() != spec['sal']['sha256']:
         raise DepsError('sal.h is not the expected file (its SHA-256 differs).')
+    # .NET's own switch for living beside the C++ library: without it sal.h defines __null (GCC's NULL in C++) as nothing,
+    # and GCC 15's omp.h, whose declarations default arguments to NULL, no longer compiles.
+    sal.write_bytes(b'#ifndef PAL_STDCPP_COMPAT\n#define PAL_STDCPP_COMPAT 1\n#endif\n' + sal.read_bytes())
     gen = ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=%s' % prefix, '-DCMAKE_PREFIX_PATH=%s' % prefix]
     run(['cmake', '-S', hdr, '-B', work / 'b-headers'] + gen + ['-DDXHEADERS_BUILD_TEST=OFF', '-DDXHEADERS_BUILD_GOOGLE_TEST=OFF'],
         title='configure DirectX-Headers')
@@ -424,6 +427,14 @@ def ffmpeg_tools():
                         % (ffmpeg, ', '.join(missing), 'On Fedora, install ffmpeg from RPM Fusion: ffmpeg-free has no libx264.'
                            if fam == 'fedora' else 'Install your distribution\'s full ffmpeg: %s.' % how))
     return ffmpeg, ffprobe
+
+
+def ffmpeg_line(ffmpeg):
+    try:
+        out = subprocess.run([ffmpeg, '-hide_banner', '-version'], capture_output=True, text=True, timeout=30).stdout.strip()
+        return ' '.join(out.splitlines()[0].split()[:3]) if out else ffmpeg
+    except (OSError, subprocess.SubprocessError):
+        return ffmpeg
 
 
 def detect_gpus(root='/sys/class/drm'):
@@ -676,7 +687,7 @@ def adapt(m):
                     self.vid_engine = 'vulkan'
                     try:
                         self.fmv_tools = ffmpeg_tools()
-                        self.log('  Cutscenes: through Vulkan on %s, frame by frame (very slow); %s' % (card, tool_line(self.fmv_tools[0])))
+                        self.log('  Cutscenes: through Vulkan on %s, frame by frame (very slow); %s' % (card, ffmpeg_line(self.fmv_tools[0])))
                     except DepsError as e:
                         self.skip_extras(('videos',), Stop(str(e), 'compiler'))
             if not ctypes.util.find_library('vulkan'):
@@ -760,9 +771,9 @@ def adapt(m):
             self.build_editor(root, jobs)
 
         # -- the enhanced textures (install.Installer.textures runs them; these are its Linux pieces)
-        def enhancer(self, engine='vulkan'):
-            """The Enhancer in the work folder for the Vulkan textures: its venv (NumPy, Pillow) and the DDS tools built from
-            DirectXTex (enhancer/linux). Returns (folder, the venv's python)."""
+        def enhancer(self, engine='vulkan', dds_tools=True):
+            """The Enhancer in the work folder for the Vulkan textures: its venv (NumPy, Pillow) and, for the textures, the DDS
+            tools built from DirectXTex (enhancer/linux; the cutscenes have no use for them). Returns (folder, the venv's python)."""
             enh = self.work / 'enhancer'
             if not (enh / 'setup.py').is_file():
                 m.clear_owned(enh, self.log)
@@ -773,6 +784,8 @@ def adapt(m):
                 self.run_cmd([sys.executable, enh / 'setup.py', '--engine', 'vulkan'], cwd=enh, title='Enhancer setup', hint=self.VENV_HINT,
                              quiet_pattern=r'^\s*\S*\s*\d+(\.\d+)? ?[kMG]?B/s|━')
                 self.state['enhancer_setup'] = 'vulkan'; self.save()
+            if not dds_tools:
+                return enh, py
             try:
                 tools = ensure_texture_tools(self.run_tool, self.log)
             except DepsError as e:
@@ -793,7 +806,7 @@ def adapt(m):
                 ffmpeg, ffprobe = getattr(self, 'fmv_tools', None) or ffmpeg_tools()
             except DepsError as e:
                 raise Stop(str(e), 'compiler')
-            enh, py = self.enhancer('vulkan')
+            enh, py = self.enhancer('vulkan', dds_tools=False)
             vulkan = self.vulkan_dir()
             fmv = enh / 'FMV'
             config = json.loads((fmv / 'config.json').read_text(encoding='utf-8'))
