@@ -177,18 +177,56 @@ size_t w32_path_to_wide(const char *in, wchar_t *out, size_t count)
 #undef fopen
 #undef remove
 #undef rename
-FILE *ma2_fopen(const char *path, const char *mode)
+#undef freopen
+/* MSVC's mode letters: t (text), N, D, T, S, R and the ccs= suffix mean nothing here. */
+static void c_mode(const char *mode, char *m, size_t size)
 {
-    char p[PATH_MAX];
-    char m[16];
     size_t i, n = 0;
-    if (!path || !mode) { errno = EINVAL; return NULL; }
-    /* MSVC's mode letters: t (text), N, D, T, S, R and the ccs= suffix mean nothing here. */
-    for (i = 0; mode[i] && mode[i] != ',' && n + 1 < sizeof m; i++)
+    for (i = 0; mode[i] && mode[i] != ',' && n + 1 < size; i++)
         if (strchr("rwa+bxe", mode[i])) m[n++] = mode[i];
     m[n] = 0;
+}
+
+/* Windows' device names: NUL is /dev/null; CONOUT$ and CONIN$ are the console, which a Linux program already has on
+ * its standard streams (""). NULL for an ordinary path. */
+static const char *dos_device(const char *path)
+{
+    if (!strcasecmp(path, "NUL") || !strcasecmp(path, "\\\\.\\NUL")) return "/dev/null";
+    if (!strcasecmp(path, "CONOUT$") || !strcasecmp(path, "CONIN$") || !strcasecmp(path, "CON")) return "";
+    return NULL;
+}
+
+FILE *ma2_fopen(const char *path, const char *mode)
+{
+    char p[PATH_MAX], m[16];
+    const char *dev;
+    if (!path || !mode) { errno = EINVAL; return NULL; }
+    c_mode(mode, m, sizeof m);
+    if ((dev = dos_device(path)) != NULL) return fopen(*dev ? dev : (strchr(m, 'r') ? "/dev/stdin" : "/dev/stdout"), m);
     if (!w32_path_resolve(path, p, sizeof p)) { errno = ENAMETOOLONG; return NULL; }
     return fopen(p, m);
+}
+
+/* freopen: the same paths as fopen (the game sends stderr to its log, Z:\\...\\Logs\\<time>.log, and stdout to NUL).
+ * The console's names leave the stream as it is. */
+FILE *ma2_freopen(const char *path, const char *mode, FILE *stream)
+{
+    char p[PATH_MAX], m[16];
+    const char *dev;
+    if (!mode || !stream) { errno = EINVAL; return NULL; }
+    c_mode(mode, m, sizeof m);
+    if (!path) return freopen(NULL, m, stream);
+    if ((dev = dos_device(path)) != NULL) return *dev ? freopen(dev, m, stream) : stream;
+    if (!w32_path_resolve(path, p, sizeof p)) { errno = ENAMETOOLONG; return NULL; }
+    return freopen(p, m, stream);
+}
+
+FILE *ma2_wfreopen(const wchar_t *path, const wchar_t *mode, FILE *stream)
+{
+    char p[PATH_MAX], m[16];
+    if (!mode || (path && WideCharToMultiByte(CP_UTF8, 0, path, -1, p, sizeof p, NULL, NULL) <= 0) ||
+        WideCharToMultiByte(CP_UTF8, 0, mode, -1, m, sizeof m, NULL, NULL) <= 0) { errno = EINVAL; return NULL; }
+    return ma2_freopen(path ? p : NULL, m, stream);
 }
 
 FILE *ma2_wfopen(const wchar_t *path, const wchar_t *mode)

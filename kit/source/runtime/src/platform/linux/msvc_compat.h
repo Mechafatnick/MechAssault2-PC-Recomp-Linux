@@ -42,15 +42,19 @@ extern "C" {
 #endif
 FILE *ma2_fopen(const char *path, const char *mode);
 FILE *ma2_wfopen(const wchar_t *path, const wchar_t *mode);
+FILE *ma2_freopen(const char *path, const char *mode, FILE *stream);
+FILE *ma2_wfreopen(const wchar_t *path, const wchar_t *mode, FILE *stream);
 int   ma2_remove(const char *path);
 int   ma2_wremove(const wchar_t *path);
 int   ma2_rename(const char *from, const char *to);
 #ifdef __cplusplus
 }
-namespace std { using ::ma2_fopen; using ::ma2_remove; using ::ma2_rename; }
+namespace std { using ::ma2_fopen; using ::ma2_freopen; using ::ma2_remove; using ::ma2_rename; }
 #endif
 #define fopen    ma2_fopen
 #define _wfopen  ma2_wfopen
+#define freopen  ma2_freopen
+#define _wfreopen ma2_wfreopen
 #define remove   ma2_remove
 #define _wremove ma2_wremove
 #define rename   ma2_rename
