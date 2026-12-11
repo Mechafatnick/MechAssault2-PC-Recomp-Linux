@@ -27,7 +27,7 @@ Maintainers: MA2_DXVK_DIR=<prefix> and MA2_WINE_DIR=<checkout> use your own buil
 import ctypes.util, hashlib, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
-NATIVE = sys.platform.startswith('linux')
+NATIVE = sys.platform.startswith('linux') and os.environ.get('MA2_LINUX_NATIVE', '1') != '0'   # 0: the Windows code paths (tests)
 HERE = Path(__file__).resolve().parent
 DEPS = json.loads((HERE / 'data' / 'linux-deps.json').read_text(encoding='utf-8'))
 GAME_BIN = 'MechAssault2'                    # the game in the install folder ("MechAssault 2.exe" on Windows)
@@ -317,6 +317,120 @@ def ensure_capstone(run, log):
     return site
 
 
+# ---------------------------------------------------------------------------------------------------- the enhanced textures
+def _git_at(run, url, commit, dest, title):
+    """`url` at exactly `commit` (a shallow fetch of that one commit) in the new folder `dest`, without .git."""
+    dest = _fresh(dest)
+    dest.mkdir(parents=True)
+    g = ['git', '-C', dest]
+    run(['git', 'init', '--quiet', dest], title=title)
+    run(g + ['remote', 'add', 'origin', url])
+    run(g + ['fetch', '--quiet', '--depth', '1', 'origin', commit])
+    run(g + ['checkout', '--quiet', 'FETCH_HEAD'])
+    head = _git_head(dest)
+    if head != commit:
+        raise DepsError('%s was fetched at commit %s, not the expected %s.' % (url, head or '?', commit))
+    shutil.rmtree(dest / '.git', ignore_errors=True)
+    return dest
+
+
+def texture_tools_source():
+    return Path(__file__).resolve().parent.parent / 'enhancer' / 'linux'
+
+
+def ensure_texture_tools(run, log):
+    """texconv and texassemble for the Enhancer (enhancer/linux/ma2texconv.cpp on DirectXTex, DirectX-Headers, DirectXMath and
+    bc7enc at the pinned commits): the folder holding both. Built once per user; rebuilt when a pin or the tool's source changes."""
+    spec = DEPS['texture_tools']
+    miss = [m for m, v in spec['pkgconfig'].items() if not _pkgconfig(m, v)]
+    if miss:
+        fam = family()
+        pkgs = ' '.join(DEPS['packages'].get(fam, {}).get(k, k) for k in miss)
+        how = ('%s %s' % (DEPS['packages']['install'][fam], pkgs)) if fam else 'your package manager (%s)' % pkgs
+        raise DepsError('The enhanced textures need %s to build their DDS tool. Install it with: %s, then run the installer again.'
+                        % (', '.join(miss), how))
+    src = texture_tools_source()
+    digest = hashlib.sha256()
+    for f in sorted(src.glob('*')):
+        if f.is_file(): digest.update(f.name.encode() + b'\0' + f.read_bytes())
+    want = {k: spec[k].get('commit') or spec[k].get('sha256') for k in ('directxtex', 'directx_headers', 'bc7enc', 'sal')}
+    want.update(directxmath=DEPS['directxmath']['commit'], source=digest.hexdigest())
+    prefix = cache_dir() / ('texture-tools-' + spec['directxtex']['version'])
+    tools = prefix / 'bin'
+    if _stamp_ok(prefix / 'ma2-texture-tools.json', want) and all(os.access(tools / n, os.X_OK) for n in ('texconv', 'texassemble')):
+        log('  texture tools (DirectXTex %s): %s' % (spec['directxtex']['version'], home_redact(str(tools))))
+        return tools
+    log('  The DDS tool for the enhanced textures is built for this PC once (DirectXTex %s; a minute or two)' % spec['directxtex']['version'])
+    work = cache_dir() / 'work' / 'texture-tools'
+    _fresh(work); work.mkdir(parents=True)
+    _fresh(prefix); (prefix / 'include').mkdir(parents=True)
+    hdr = _git_at(run, spec['directx_headers']['url'], spec['directx_headers']['commit'], work / 'DirectX-Headers',
+                  'fetch DirectX-Headers %s' % spec['directx_headers']['version'])
+    tex = _git_at(run, spec['directxtex']['url'], spec['directxtex']['commit'], work / 'DirectXTex',
+                  'fetch DirectXTex %s' % spec['directxtex']['version'])
+    bc7 = _git_at(run, spec['bc7enc']['url'], spec['bc7enc']['commit'], work / 'bc7enc', 'fetch bc7enc')
+    xm = ensure_directxmath(run, log).parent
+    import download as dl
+    sal = prefix / 'include' / 'sal.h'
+    try:
+        dl.fetch(spec['sal']['url'], sal, log, digest=spec['sal']['sha256'])
+    except dl.DownloadError as e:
+        raise DepsError('Could not download sal.h for DirectXMath: %s' % e)
+    if hashlib.sha256(sal.read_bytes()).hexdigest() != spec['sal']['sha256']:
+        raise DepsError('sal.h is not the expected file (its SHA-256 differs).')
+    gen = ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=%s' % prefix, '-DCMAKE_PREFIX_PATH=%s' % prefix]
+    run(['cmake', '-S', hdr, '-B', work / 'b-headers'] + gen + ['-DDXHEADERS_BUILD_TEST=OFF', '-DDXHEADERS_BUILD_GOOGLE_TEST=OFF'],
+        title='configure DirectX-Headers')
+    run(['cmake', '--build', work / 'b-headers', '--target', 'install'], title='build DirectX-Headers', quiet=r'^\[\d+/\d+\] |^-- ')
+    run(['cmake', '-S', xm, '-B', work / 'b-math'] + gen, title='configure DirectXMath')
+    run(['cmake', '--build', work / 'b-math', '--target', 'install'], title='install DirectXMath', quiet=r'^\[\d+/\d+\] |^-- ')
+    run(['cmake', '-S', tex, '-B', work / 'b-tex'] + gen + ['-DBUILD_TOOLS=OFF', '-DBUILD_SAMPLE=OFF', '-DBUILD_DX11=OFF', '-DBUILD_DX12=OFF',
+         '-DBC_USE_OPENMP=ON', '-DENABLE_LIBPNG_SUPPORT=OFF', '-DENABLE_LIBJPEG_SUPPORT=OFF', '-DENABLE_OPENEXR_SUPPORT=OFF'],
+        title='configure DirectXTex')
+    run(['cmake', '--build', work / 'b-tex', '--target', 'install'], title='build DirectXTex', quiet=r'^\[\d+/\d+\] |^-- ')
+    run(['cmake', '-S', src, '-B', work / 'b-tool'] + gen + ['-DMA2_BC7ENC_DIR=%s' % bc7], title='configure texconv / texassemble')
+    run(['cmake', '--build', work / 'b-tool'], title='build texconv / texassemble', quiet=r'^\[\d+/\d+\] ')
+    tools.mkdir(parents=True, exist_ok=True)
+    for n in ('texconv', 'texassemble'):
+        shutil.copy2(work / 'b-tool' / n, tools / n); os.chmod(tools / n, 0o755)
+    lic = prefix / 'share' / 'licenses'
+    lic.mkdir(parents=True, exist_ok=True)
+    for name, f in (('DirectXTex.txt', tex / 'LICENSE'), ('DirectX-Headers.txt', hdr / 'LICENSE'), ('bc7enc.txt', bc7 / 'LICENSE')):
+        if f.is_file(): shutil.copy2(f, lic / name)
+    _write_stamp(prefix / 'ma2-texture-tools.json', want)
+    shutil.rmtree(work, ignore_errors=True)
+    return tools
+
+
+def detect_gpus(root='/sys/class/drm'):
+    """[{'name', 'vram' (bytes), 'vendor'}] for the graphics cards in /sys/class/drm (precheck.detect_gpus reads Windows' registry
+    and DXGI). The name from lspci when it is there, else the PCI ids; VRAM from amdgpu's mem_info_vram_total (0 when not given)."""
+    vendors = {'0x1002': 'amd', '0x10de': 'nvidia', '0x8086': 'intel'}
+    out, seen = [], set()
+    for card in sorted(Path(root).glob('card[0-9]*')):
+        dev = card / 'device'
+        try:
+            if not (dev / 'vendor').is_file() or '-' in card.name: continue
+            slot = os.path.basename(os.path.realpath(dev))
+            if slot in seen: continue
+            seen.add(slot)
+            vid, did = (dev / 'vendor').read_text().strip(), (dev / 'device').read_text().strip()
+            cls = (dev / 'class').read_text().strip() if (dev / 'class').is_file() else '0x03'
+            if not cls.startswith('0x03'): continue
+            name = ''
+            if shutil.which('lspci'):
+                r = subprocess.run(['lspci', '-mm', '-s', slot], capture_output=True, text=True, timeout=10)
+                parts = re.findall(r'"([^"]*)"', r.stdout)
+                if len(parts) >= 3: name = '%s %s' % (parts[1].split(' [')[0].replace('Advanced Micro Devices, Inc.', 'AMD'), parts[2])
+            vram = 0
+            try: vram = int((dev / 'mem_info_vram_total').read_text().strip())
+            except (OSError, ValueError): pass
+            out.append({'name': name or 'GPU %s:%s' % (vid[2:], did[2:]), 'vram': vram, 'vendor': vendors.get(vid, 'other')})
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------- line endings
 def crlf(gen, log=lambda s: None):
     """The generated code as the Windows toolkit writes it: every text file's lines end in CRLF. Files already in CRLF are left.
@@ -405,6 +519,23 @@ def adapt(m):
     precheck.ensure_temp = lambda log=lambda s: None, fallback=None: os.environ.get('TMPDIR') or '/tmp'
     precheck.INSTALL_FILES = (GAME_BIN,) + tuple(p for p in precheck.INSTALL_FILES if not p.lower().endswith('.exe'))
     precheck.default_install_folder = default_install_folder
+    # The enhanced textures: every graphics card goes through Vulkan (realesrgan-ncnn-vulkan's Linux build); PyTorch is not used here.
+    precheck.detect_gpus = detect_gpus
+    _recommend = precheck.recommend_textures
+
+    def recommend_textures(gpus):
+        r = dict(_recommend(gpus))
+        if gpus:
+            best = max(gpus, key=lambda g: g['vram'])
+            r.update(can=True, engine='vulkan', gpu=best['name'], videos=False,
+                     reason='%s: the enhanced textures are made through Vulkan on this graphics card.' % best['name'])
+            if r.get('rec') not in ('2x', '4x'): r['rec'] = 'original'
+        else:
+            r.update(can=False, videos=False, reason='No graphics card was found (in /sys/class/drm); the enhanced textures need one with Vulkan.')
+        return r
+    precheck.recommend_textures = recommend_textures
+    m.enhancer_python = lambda: sys.executable
+    m.texture_engine = lambda nvidia, gpus, allow_cpu=False, force='': 'vulkan' if (nvidia or gpus) else None
     _redact = precheck.redact
     precheck.redact = lambda text: _redact(home_redact(text))
     m.FolderGuard = FolderGuard
@@ -427,15 +558,17 @@ def adapt(m):
 
     class NativeInstaller(m.Installer):
         """install.Installer on Linux: see the module's notes. Steps, resume, updates and rollback are the base class's."""
-        NOT_YET = ('The enhanced textures and videos are not made on native Linux yet: the game is installed without them '
+        NOT_YET = ('The enhanced cutscene videos are not made on native Linux yet: the game is installed with the original videos '
                    '(the Windows installer under Proton makes them).')
+        VENV_HINT = ('The Enhancer runs in a Python environment of its own; on Debian and Ubuntu that needs python3-venv '
+                     '(sudo apt install python3-venv).')
 
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
             self.keep_build = False                     # (the kept-build quick rebuild is the Windows build's; Linux builds clean)
             self.pending = []
-            if self.opts['textures'] or self.opts['videos']:
-                self.opts = {'textures': [], 'videos': False}; self.pending.append(self.NOT_YET)
+            if self.opts['videos']:
+                self.opts = dict(self.opts, videos=False); self.pending.append(self.NOT_YET)
             if self.shaders:
                 self.shaders = False
                 self.pending.append('Shaders are not built ahead of time on native Linux yet; the game builds them as it plays.')
@@ -508,6 +641,16 @@ def adapt(m):
                 self.plan_reuse()
                 try: self.check_manifest()
                 except Exception as e: self.log('  (the installed files were not checked: %s)' % e)
+            if self.opts['textures']:
+                gpus = detect_gpus()
+                for g in gpus: self.log('  GPU: %s%s' % (g['name'], ', %.0f GB' % (g['vram'] / GB) if g['vram'] else ''))
+                self.tex_engine = 'vulkan' if gpus else None
+                if not gpus:
+                    self.skip_extras(('textures',), Stop('No graphics card was found in /sys/class/drm. Untick the enhanced textures; '
+                                                         'the game runs fine with the original ones.', 'compiler'))
+                else:
+                    self.log('  Textures: through Vulkan (realesrgan-ncnn-vulkan) on %s; DDS packing on the CPU (DirectXTex + bc7enc)'
+                             % max(gpus, key=lambda g: g['vram'])['name'])
             if not ctypes.util.find_library('vulkan'):
                 self.log('  WARNING: no Vulkan loader (libvulkan.so.1) was found; the game draws through Vulkan.')
             done = set(self.state.get('done', []))
@@ -520,7 +663,7 @@ def adapt(m):
             near = self.dest
             while not near.exists() and near != near.parent: near = near.parent
             free = shutil.disk_usage(near).free
-            need = m.needed_space(self.opts, done)
+            need = m.needed_space(self.opts, done, getattr(self, 'tex_engine', None) or 'vulkan')
             self.log('  Free space for %s (%s): %.1f GB (needs about %.1f GB)' % (self.dest, fs or '?', free / GB, need / GB))
             if free < need:
                 raise Stop('Not enough free space: %.1f GB free, about %.1f GB needed in %s.' % (free / GB, need / GB, self.dest), 'disk_full')
@@ -587,6 +730,37 @@ def adapt(m):
             if not (build / BUILT_BIN).is_file():
                 raise Stop('The build finished, but the game program it made (%s) is not there.' % (build / BUILT_BIN))
             self.build_editor(root, jobs)
+
+        # -- the enhanced textures (install.Installer.textures runs them; these are its Linux pieces)
+        def enhancer(self, engine='vulkan'):
+            """The Enhancer in the work folder for the Vulkan textures: its venv (NumPy, Pillow) and the DDS tools built from
+            DirectXTex (enhancer/linux). Returns (folder, the venv's python)."""
+            enh = self.work / 'enhancer'
+            if not (enh / 'setup.py').is_file():
+                m.clear_owned(enh, self.log)
+                shutil.copytree(KIT / 'enhancer', enh)
+            py = enh / '.venv' / 'bin' / 'python'
+            if self.state.get('enhancer_setup') != 'vulkan' or not py.is_file():
+                self.log('  Enhancer setup for the Vulkan upscaler: NumPy and Pillow (no PyTorch)')
+                self.run_cmd([sys.executable, enh / 'setup.py', '--engine', 'vulkan'], cwd=enh, title='Enhancer setup', hint=self.VENV_HINT,
+                             quiet_pattern=r'^\s*\S*\s*\d+(\.\d+)? ?[kMG]?B/s|━')
+                self.state['enhancer_setup'] = 'vulkan'; self.save()
+            try:
+                tools = ensure_texture_tools(self.run_tool, self.log)
+            except DepsError as e:
+                raise Stop(str(e), 'compiler')
+            (enh / 'tools').mkdir(exist_ok=True)
+            for n in ('texconv', 'texassemble'):
+                shutil.copy2(tools / n, enh / 'tools' / n)
+            return enh, py
+
+        def install_enhancer_licenses(self, videos=False, vulkan=False):
+            super().install_enhancer_licenses(videos, vulkan)
+            lic = cache_dir() / ('texture-tools-' + DEPS['texture_tools']['directxtex']['version']) / 'share' / 'licenses' / 'bc7enc.txt'
+            try:
+                if lic.is_file(): shutil.copy2(lic, self.dest / 'Licenses' / 'Enhancer' / 'bc7enc.txt')
+            except OSError as e:
+                self.log('  (could not copy the bc7enc licence: %s)' % e)
 
         def build_editor(self, root, jobs):
             """The Scenario Editor (editor/CMakeLists.txt), when this kit has its source (a checkout of the repository). Optional:

@@ -12,11 +12,14 @@ Where it comes from, in order:
   3. the .zip in the install folder or beside the installer exe (downloaded on another PC)
   4. the published URL in data/realesrgan-ncnn-vulkan.json
 """
-import hashlib, json, os, shutil, urllib.parse, zipfile
+import hashlib, json, os, shutil, sys, urllib.parse, zipfile
 from pathlib import Path
 import download as dl                    # the shared download helper (resume, retries, causes, cache)
 
-SPEC = json.loads((Path(__file__).resolve().parent / 'data' / 'realesrgan-ncnn-vulkan.json').read_text(encoding='utf-8'))
+# Native Linux: Real-ESRGAN's own Ubuntu build of the same release (same model files), described in its own spec.
+LINUX = sys.platform.startswith('linux') and os.environ.get('MA2_LINUX_NATIVE', '1') != '0'     # 0: the Windows build (tests)
+SPEC_FILE = 'realesrgan-ncnn-vulkan-linux.json' if LINUX else 'realesrgan-ncnn-vulkan.json'
+SPEC = json.loads((Path(__file__).resolve().parent / 'data' / SPEC_FILE).read_text(encoding='utf-8'))
 MAX_BYTES = 256 << 20                     # the archive is about 45 MB; a far bigger answer is not it
 
 
@@ -50,7 +53,15 @@ def verify(root):
             if not (root / rel).is_file() or (root / rel).stat().st_size != SPEC['sizes'][rel] or sha256(root / rel) != h]
 
 
+def _executables(root):
+    """The spec's programs runnable (Linux: a zip keeps no file modes)."""
+    for rel in SPEC.get('executables', ()):
+        p = Path(root) / rel
+        if p.is_file(): os.chmod(p, 0o755)
+
+
 def _replace_dir(tmp, target):
+    _executables(tmp)
     if target.exists(): shutil.rmtree(target)
     os.replace(tmp, target)
 
@@ -128,6 +139,7 @@ def ensure(target, log=print, cancelled=lambda: False, look_in=()):
     different build), or Cancelled."""
     target = Path(target)
     if target.is_dir() and not verify(target):
+        _executables(target)
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     log('  The Vulkan texture upscaler (%s, about %d MB) is downloaded on this PC, not carried by the installer; '

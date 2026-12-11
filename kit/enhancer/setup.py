@@ -195,6 +195,19 @@ def download(relative, url, expected, recorded):
     return {"url": url, "sha256": actual, "bytes": path.stat().st_size}
 
 
+# Linux: the venv layout, pins with wheels for Python 3.11-3.14 (the Windows pins stop at 3.13), and texconv / texassemble
+# built from DirectXTex by the installer (installer/linux_host.py) instead of the Windows .exe downloads. Textures only: no PyTorch.
+LINUX = sys.platform.startswith("linux")
+VENV_PYTHON = ".venv/bin/python" if LINUX else ".venv/Scripts/python.exe"
+LINUX_PACKAGES = (("numpy", "2.3.5", "numpy==2.3.5"), ("PIL", "12.0.0", "Pillow==12.0.0"))
+
+
+def venv_has_pip(python):
+    if not LINUX:
+        return (ROOT / ".venv/Lib/site-packages/pip").is_dir()
+    return run([python, *PIP, "--version"], "", capture=True) == 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check installed imports and CUDA without installing or upscaling")
@@ -202,7 +215,9 @@ def main():
                         help="vulkan: textures through realesrgan-ncnn-vulkan (fetched by the installer), so no PyTorch and no .pth models")
     args = parser.parse_args()
     vulkan = args.engine == "vulkan"
-    python = ROOT / ".venv/Scripts/python.exe"
+    if LINUX and not vulkan:
+        raise RuntimeError("On Linux the textures are made through Vulkan: run setup.py --engine vulkan")
+    python = ROOT / VENV_PYTHON
     if args.check:
         if not python.exists():
             raise RuntimeError("Run Setup.cmd first")
@@ -214,10 +229,10 @@ def main():
     if not python.exists():
         print("Creating local .venv...", flush=True)
         QuietEnvBuilder(with_pip=False, system_site_packages=False).create(ROOT / ".venv")     # pip below, with no console of its own
-    if not (ROOT / ".venv/Lib/site-packages/pip").is_dir():          # venv's own pip step, run here with no console
+    if not venv_has_pip(python):                                      # venv's own pip step, run here with no console
         print("Adding pip to the .venv...", flush=True)
         run([python, "-m", "ensurepip", "--upgrade", "--default-pip"], "Adding pip to the .venv")
-    packages = (("numpy", "2.2.3", "numpy==2.2.3"), ("PIL", "11.1.0", "Pillow==11.1.0"))
+    packages = LINUX_PACKAGES if LINUX else (("numpy", "2.2.3", "numpy==2.2.3"), ("PIL", "11.1.0", "Pillow==11.1.0"))
     for module, version, requirement in packages:
         if run([python, "-c", f"import {module}; assert {module}.__version__ == '{version}'"], "", capture=True):
             pip_install(python, [requirement], f"pip install {requirement}")
@@ -234,12 +249,16 @@ def main():
     for relative, url, expected in DOWNLOADS:
         if vulkan and relative.endswith(".pth"):
             continue                                 # the Vulkan tool has its own model
+        if LINUX and relative.endswith(".exe"):
+            continue                                 # Linux: texconv / texassemble are built by the installer
         lock["downloads"][relative] = download(relative, url, expected, lock["downloads"])
         temp = lock_path.with_suffix(".json.part")
         temp.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
         temp.replace(lock_path)
     for folder in ("originals", "raw", "enhanced/2x", "enhanced/4x", "packs/2x", "packs/4x", "previews", "logs"):
         (ROOT / folder).mkdir(parents=True, exist_ok=True)
+    if LINUX and not all((ROOT / "tools" / name).is_file() for name in ("texconv", "texassemble")):
+        print("Note: tools/texconv and tools/texassemble are not built yet (the installer builds them from DirectXTex).", flush=True)
     if vulkan:
         run([python, "-c", "import numpy,PIL; print('NumPy',numpy.__version__,'Pillow',PIL.__version__,'(textures through Vulkan, no PyTorch)')"], "The final check")
     else:

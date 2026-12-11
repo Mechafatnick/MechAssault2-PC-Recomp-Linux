@@ -68,6 +68,8 @@ decoder-only build limited to what the game uses (Bink and H.264 video, Matroska
 |:--|:--|:--|
 | Microsoft C++ Build Tools (compiler, linker, Windows SDK, MSVC runtime DLLs copied beside the game) | Microsoft's own licence terms (linked on the installer's Systems page; accepting them there starts Microsoft's bootstrapper) | when the installer finds no compiler and the user presses "Install for me" |
 | Real-ESRGAN models, PyTorch, the RealBasicVSR checkpoint, DirectXTex texconv | BSD-3-Clause, BSD-style, Apache-2.0, MIT | only when the user chooses enhanced textures / videos |
+| Native Linux (`docs/linux-native.md`): DXVK, Wine's `libs/vkd3d`, DirectXMath, capstone | Zlib, LGPL-2.1-or-later, MIT, BSD-3-Clause | fetched at pinned commits and built on the user's PC when the game is installed on Linux |
+| Native Linux, enhanced textures: realesrgan-ncnn-vulkan (Ubuntu build), DirectXTex, DirectX-Headers, bc7enc, .NET's `sal.h`, NumPy, Pillow | MIT and BSD-3-Clause (ncnn), MIT, MIT, MIT or public domain, MIT, BSD-3-Clause, MIT-CMU | only when the user chooses enhanced textures on Linux |
 
 ## Not third-party, but worth stating
 

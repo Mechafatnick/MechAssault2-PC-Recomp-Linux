@@ -16,8 +16,13 @@ DEFAULT_GAME = ROOT.parent / "game_files"          # this folder copied into the
 EXPORTER_VERSION = 3
 
 
+def mgf_files(game):
+    """The game's .mgf archives, whatever the case of the extension (Linux file names are case-sensitive)."""
+    return sorted(p for p in game.iterdir() if p.is_file() and p.suffix.casefold() == ".mgf")
+
+
 def scan(game: Path):
-    archives = sorted(game.glob("*.mgf"))
+    archives = mgf_files(game)
     if not archives:
         raise ValueError(f"No .mgf files in {game}")
     assets, errors, archive_info = {}, [], []
@@ -53,7 +58,7 @@ def load_catalog(game: Path, refresh: bool):
     path = ROOT / "catalog.json"
     if not refresh and path.exists():
         catalog = json.loads(path.read_text(encoding="utf-8"))
-        now = [{"name": p.name, "bytes": p.stat().st_size, "mtime_ns": p.stat().st_mtime_ns} for p in sorted(game.glob("*.mgf"))]
+        now = [{"name": p.name, "bytes": p.stat().st_size, "mtime_ns": p.stat().st_mtime_ns} for p in mgf_files(game)]
         if catalog["game_directory"] == str(game.resolve()) and catalog["archives"] == now:
             return catalog
     return scan(game)

@@ -85,7 +85,23 @@ cmake -S editor -B build-editor -G Ninja -DCMAKE_BUILD_TYPE=Release -DMA2_DXVK_D
 ninja -C build-editor ma2_scenario_editor fmt_test
 ```
 
-Not yet on native Linux: the enhanced textures and videos, shaders built ahead of time, self-update, the report helper,
+### Enhanced textures
+
+HD (2x) and Ultra HD (4x) textures are made as on Windows with an AMD or Intel card: Real-ESRGAN through Vulkan, here
+Real-ESRGAN's own Ubuntu build of `realesrgan-ncnn-vulkan` (the same release and model files as the Windows build;
+`kit/installer/data/realesrgan-ncnn-vulkan-linux.json`, archive and files checked by SHA-256), in a Python environment
+of the Enhancer's own with NumPy and Pillow (`python3-venv` on Debian and Ubuntu). Every graphics card goes this way on
+Linux; PyTorch is not used.
+
+Microsoft's `texconv.exe` and `texassemble.exe` are Windows programs, so `kit/enhancer/linux` is one program under both
+names that makes the same DirectXTex calls for the options the packer passes, built once per user from DirectXTex,
+DirectX-Headers, DirectXMath and bc7enc at pinned commits (it needs `libpng-dev`). Two choices differ from Windows and
+neither changes the DDS format, size or mip count: PNGs are read with libpng the way WIC reads them (stored values,
+straight alpha; DirectXTex's own Linux PNG loader gives linear, premultiplied colour), and BC7 is encoded by bc7enc
+rather than DirectXTex's CPU codec, which is about 250 times slower (Windows uses the graphics card). Opaque blocks stay
+exactly opaque. Every DDS passes the packer's own checks against its PNGs, as on Windows.
+
+Not yet on native Linux: the enhanced videos, shaders built ahead of time, self-update, the report helper,
 and the editor's live session with the game (named file mappings between processes): started from the game, the
 editor opens beside it and the game carries on when it closes, as with the older protocol. `MA2_DXVK_DIR` and `MA2_WINE_DIR` use builds of your own;
 `MA2_DEPS_DIR` moves the cache.
@@ -102,3 +118,4 @@ needs DXVK's headers: `-DMA2_DXVK_INCLUDE=<dxvk>/include/native`.
 - [x] The installer builds the game natively (`install.py` on Linux, `linux_host.py`)
 - [x] The installer's interface (`gui.py`)
 - [x] The scenario editor builds and starts (first use on hardware pending)
+- [x] The enhanced textures (Vulkan; first pack on hardware pending)

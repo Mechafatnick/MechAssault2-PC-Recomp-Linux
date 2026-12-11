@@ -19,6 +19,19 @@ PIPELINE_VERSION = 1
 @contextmanager
 def run_lock(path):
     # Windows locks are released by the OS even when the process is terminated.
+    if sys.platform != "win32":          # Linux: flock, released the same way
+        import fcntl
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a+b") as stream:
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                raise RuntimeError("Another run at this scale is active") from error
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        return
     import msvcrt
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:

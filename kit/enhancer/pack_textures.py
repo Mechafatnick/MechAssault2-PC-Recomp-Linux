@@ -150,7 +150,8 @@ def read_saved_json(path):
 
 
 def build_pack(root: Path, manifest, jobs, scale, failed_inputs=(), recover_dds=False):
-    texconv, assemble = root / "tools/texconv.exe", root / "tools/texassemble.exe"
+    exe = ".exe" if os.name == "nt" else ""        # Linux: DirectXTex-based builds of both (enhancer/linux, made by the installer)
+    texconv, assemble = root / f"tools/texconv{exe}", root / f"tools/texassemble{exe}"
     if not texconv.is_file() or not assemble.is_file():
         raise RuntimeError("DDS tools are missing; run Setup.cmd")
     pack = root / f"packs/{scale}x"

@@ -1,0 +1,24 @@
+{
+ "_about": "Real-ESRGAN's own Ubuntu build of realesrgan-ncnn-vulkan, for the enhanced textures on native Linux (any graphics card with Vulkan). Downloaded on the player's PC, never carried by the installer; the archive and every file used are checked against these SHA-256 values, and only those files are unpacked. The two model files are byte for byte those of the Windows build.",
+ "version": "realesrgan-ncnn-vulkan 20220424 (Real-ESRGAN release v0.2.5.0)",
+ "licence": "MIT (realesrgan-ncnn-vulkan), BSD 3-clause (ncnn, and the Real-ESRGAN model)",
+ "source": "https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan",
+ "archive": "realesrgan-ncnn-vulkan-20220424-ubuntu.zip",
+ "archive_sha256": "e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96",
+ "archive_bytes": 46931474,
+ "urls": [
+  "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
+ ],
+ "folder": "realesrgan-ncnn-vulkan-20220424-ubuntu",
+ "executables": ["realesrgan-ncnn-vulkan"],
+ "files": {
+  "realesrgan-ncnn-vulkan": "22c2296a39b40cc43ac92615c827ab6d4b60b7142e8cee59f718e3f8e2cdbda9",
+  "models/realesrgan-x4plus.bin": "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf",
+  "models/realesrgan-x4plus.param": "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86"
+ },
+ "sizes": {
+  "realesrgan-ncnn-vulkan": 11399776,
+  "models/realesrgan-x4plus.bin": 33424520,
+  "models/realesrgan-x4plus.param": 116029
+ }
+}

@@ -27,6 +27,7 @@ from PIL import Image
 
 MODEL = "realesrgan-x4plus"
 NET_SCALE = 4
+EXE = "realesrgan-ncnn-vulkan" + (".exe" if sys.platform == "win32" else "")    # Linux: Real-ESRGAN's own Ubuntu build
 NO_CONSOLE = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if sys.platform == "win32" else 0
 NTSTATUS = {
     0xC000013A: "stopped from outside: its window was closed or security software ended it",
@@ -42,7 +43,10 @@ PLAIN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 
 
 def plain(path):
-    """Only characters the tool takes: letters, digits, space, _ . - and the drive / folder separators."""
+    """Only characters the tool takes: letters, digits, space, _ . - and the drive / folder separators.
+    (Linux: the tool takes any path, so no staging folder.)"""
+    if sys.platform != "win32":
+        return True
     return all(c in PLAIN for c in str(Path(path).resolve()))
 
 
@@ -79,6 +83,11 @@ class VulkanError(RuntimeError):
 
 def exit_text(code):
     """'exit code 3221225786 = 0xC000013A: stopped from outside: ...' or 'exit code 1'."""
+    if sys.platform != "win32" and int(code) < 0:
+        import signal
+        try: name = signal.Signals(-int(code)).name
+        except ValueError: name = "signal %d" % -int(code)
+        return f"ended by {name}" + (" (it crashed)" if name in ("SIGSEGV", "SIGBUS", "SIGILL", "SIGABRT", "SIGFPE") else "")
     value = int(code) & 0xFFFFFFFF
     meaning = NTSTATUS.get(value) or ("ended with Windows error status 0x%08X" % value if value >= 0xC0000000 else "")
     return f"exit code {value} = 0x{value:08X}: {meaning}" if meaning else f"exit code {int(code)}"
@@ -89,7 +98,7 @@ class VulkanUpscaler:
 
     def __init__(self, tool_dir, scale, config, work):
         tool_dir, work = Path(tool_dir), Path(work)
-        if not (tool_dir / "realesrgan-ncnn-vulkan.exe").is_file() or not all((tool_dir / "models" / f"{MODEL}.{x}").is_file() for x in ("param", "bin")):
+        if not (tool_dir / EXE).is_file() or not all((tool_dir / "models" / f"{MODEL}.{x}").is_file() for x in ("param", "bin")):
             raise VulkanError(f"The Vulkan upscaler is missing from {tool_dir}")
         if scale not in (2, 4):
             raise ValueError("scale must be 2 or 4")
@@ -98,14 +107,14 @@ class VulkanUpscaler:
             try:
                 self.stage = stage_folder(work)
                 (self.stage / "tool" / "models").mkdir(parents=True)
-                for name in ("realesrgan-ncnn-vulkan.exe", "vcomp140.dll", f"models/{MODEL}.param", f"models/{MODEL}.bin"):
+                for name in (EXE, "vcomp140.dll", f"models/{MODEL}.param", f"models/{MODEL}.bin"):
                     if (tool_dir / name).is_file(): shutil.copyfile(tool_dir / name, self.stage / "tool" / name)
             except (OSError, RuntimeError) as error:
                 raise VulkanError(f"The Vulkan upscaler needs a folder with a plain name and none could be made ({error})") from error
             print(f"The Vulkan upscaler runs in {self.stage} (the install path has characters it cannot take).", flush=True)
             tool_dir, work = self.stage / "tool", self.stage / "work"
             atexit.register(self.close)                   # also when the run stops early
-        self.exe = tool_dir / "realesrgan-ncnn-vulkan.exe"
+        self.exe = tool_dir / EXE
         self.models = tool_dir / "models"
         self.scale, self.config, self.work = scale, config, work
         self.cache = {}

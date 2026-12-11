@@ -816,7 +816,6 @@ class App:
                '%s \u00b7 %.1f GB free' % (pre, r.free / precheck.GB), ('danger' if 'space' in r.codes() else 'muted')
 
     def tex_line(self):
-        if install.linux_host.NATIVE: return 'Original', 'enhanced textures are not made on Linux yet'
         h = self.have()
         if self.mode in ('update', 'maintain') and self.texture == 'original' and not self.videos:
             got = [TEX_NAMES[x] for x in ('4x', '2x') if h.get(x)]
